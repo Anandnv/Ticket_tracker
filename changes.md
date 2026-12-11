@@ -165,3 +165,13 @@ This file tracks changes made on each commit/push/PR for this repository.
 
 #### Validation
 - Not run in this sandbox (Flutter/Dart unavailable). Fixes were applied based on the user's local `flutter analyze` output.
+
+### 2026-12-11 — Fix pub dependency conflict (timezone vs flutter_local_notifications)
+
+**Status:** Committed and pushed to `origin/arena/f939e282-ticket-tracker`.
+
+#### Fix
+- Lowered `timezone` from `^0.10.0` to `^0.9.4` to resolve conflict with `flutter_local_notifications ^17.2.0` (which requires `timezone ^0.9.0`).
+
+#### Validation
+- Not run in this sandbox (Flutter/Dart unavailable). User should re-run `flutter pub get`.
