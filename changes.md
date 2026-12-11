@@ -217,3 +217,14 @@ This file tracks changes made on each commit/push/PR for this repository.
 
 #### Validation
 - Not run in this sandbox (Flutter/Dart unavailable). User should verify on Android device/emulator.
+
+### 2026-12-12 — Branded loading animation
+
+**Status:** Committed and pushed to `origin/arena/f939e282-ticket-tracker`.
+
+#### Change
+- Replaced the plain loading spinner with a branded animated loading screen (teal gradient, app icon, app name/subtitle, animated fade/slide entrance, progress indicator).
+- Added `assets/icon/app_icon.png` to Flutter assets in `pubspec.yaml`.
+
+#### Validation
+- Not run in this sandbox (Flutter/Dart unavailable). User should verify on device/emulator.
