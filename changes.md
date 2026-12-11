@@ -81,3 +81,48 @@ This file tracks changes made on each commit/push/PR for this repository.
 #### Validation notes
 - Not run (Flutter/Dart unavailable in sandbox): `flutter pub get`, `flutter analyze`, `flutter test`, `flutter run`, APK build.
 - Performed: static review, Dart source structure/balance checks, and test updates aligned with the new behavior.
+
+### 2026-12-11 — Supabase sync + daily pending-ticket reminders (Android notifications)
+
+**Status:** Committed locally on this branch (pending push at time of writing). Flutter/Dart was not available in the sandbox, so `flutter pub get` / `flutter analyze` / `flutter test` / APK build were **not** executed here. Supabase project/migrations were applied via Supabase API tools.
+
+#### Supabase (company-owned project setup)
+- Created Supabase project `karunya-camp-travel` (ref: `oknfyhpxsytssvnssnpl`, org: `Anandnv's Org` / `vmqipcosvcbxvuradqnv`, region: `ap-south-1`, plan: `free`, status: `ACTIVE_HEALTHY`).
+- Applied migrations (also saved in `supabase/migrations/`):
+  - `20261211091200_create_visits_and_ticket_statuses.sql` — relational `visits` + `ticket_statuses` tables with RLS (authenticated users).
+  - `20261211091300_create_workspace_state.sql` — shared single-row `workspace_state` table used by the app for simple full-state sync (RLS, authenticated users).
+  - `20261211091400_enable_realtime_workspace_state.sql` — enabled realtime publication for `workspace_state`.
+- Updated auth config for MVP usability: `mailer_autoconfirm = true` (email signups still enabled; no anonymous auth). Role-based access is still a required next hardening step.
+
+#### App code (Flutter)
+- Added `lib/supabase_config.dart` with project URL + public anon key (no service-role key committed). Supports `--dart-define` overrides (`SUPABASE_URL`, `SUPABASE_ANON_KEY`).
+- Added `lib/supabase_sync.dart`:
+  - Supabase init (safe/failure-tolerant), email/password sign-in/sign-up/sign-out.
+  - Pull/push shared workspace state (`workspace_state` row `default`).
+  - Realtime subscription for cross-device updates.
+- Added `lib/notification_service.dart`:
+  - Daily local pending-ticket reminder scheduling (timezone-aware, default 9:00 AM Asia/Kolkata fallback).
+  - Android notification permission request + “test notification” action.
+  - Reminder settings persisted locally (`shared_preferences`).
+- Updated `lib/main.dart`:
+  - Initializes Supabase + notifications on startup (best-effort; app still works locally).
+  - Added cloud sync UI (sign in/out, sync now, sync status).
+  - Added daily reminder UI (enable/disable, time picker, test notification).
+  - Local changes save to local cache and push to Supabase when signed in; remote realtime updates apply locally.
+- Updated `pubspec.yaml` dependencies: `supabase_flutter`, `flutter_local_notifications`, `timezone`, `flutter_timezone`.
+- Updated Android config:
+  - `AndroidManifest.xml`: INTERNET + POST_NOTIFICATIONS + RECEIVE_BOOT_COMPLETED + VIBRATE permissions; scheduled notification receivers.
+  - `android/app/build.gradle.kts`: core library desugaring enabled (required by flutter_local_notifications).
+
+#### Docs / repo
+- Updated `README.md` with minimal factual notes about Supabase sync/reminders and Supabase config (full feature/changelog README refresh still deferred until you confirm the app is working perfectly).
+- Updated `BUILD_STATUS.md`.
+
+#### Security notes
+- Committed config contains only the Supabase **public anon key** (RLS-protected). No Supabase service-role key, no DB password, and no user credentials were committed.
+- RLS policies are authenticated-user only (internal shared workspace). Before production, add role-based access, tighter policies, audit logging, and a credential/secret rotation plan.
+
+#### Validation notes
+- Not run (Flutter/Dart unavailable in sandbox): `flutter pub get`, `flutter analyze`, `flutter test`, `flutter run`, APK build.
+- Supabase-side verification performed: project created, migrations applied, auth config updated.
+- Needs on-device validation: sign-up/sign-in, two-device sync, notification permission flow, scheduled reminder delivery, and Android boot/reschedule behavior.

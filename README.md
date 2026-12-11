@@ -9,8 +9,10 @@ A Flutter prototype for tracking doctor travel tickets for Karunya Hrudayalaya /
 - Allows visits to be added, edited, or removed in the Tour plan tab.
 - Generates a ticket checklist for each doctor and camp sequence.
 - Lets staff mark a ticket booked/pending and edit the suggested train travel date.
-- Saves the current prototype data on that phone using `shared_preferences`.
-- Includes route-engine tests for both city orders and for trips separated by more than one day.
+- Saves a local cache on device using `shared_preferences` (works offline).
+- Syncs the shared plan and booking status to Supabase when signed in (email/password staff sign-in).
+- Supports daily local pending-ticket reminder notifications (with Android notification permission).
+- Includes tests for route generation, parser behavior, storage migration/reconciliation, and basic app launch.
 
 ## Route rules currently implemented
 
@@ -23,9 +25,13 @@ A Flutter prototype for tracking doctor travel tickets for Karunya Hrudayalaya /
 
 ## Important: not production-ready yet
 
-This is the first local prototype so the organization can review the workflow and route suggestions. Data is currently stored **on one device only**. Shared manager/staff sign-in, online synchronization, access control, and scheduled Android notifications have **not** been connected yet. The prototype must not be used as the only source of truth for real ticket bookings.
+This is a working prototype for review and field validation. Cloud sync and local reminders are wired in code, but the app has **not** been verified on a Flutter-capable device in this sandbox (no APK build / no on-device test run here).
 
-The next implementation step is to connect a company-owned Firebase project (Firebase Authentication + Firestore) and add daily pending-ticket reminders. Before launch, configure role-based access, backups, notification permissions, and a deletion/retention policy. Doctor travel schedules are sensitive operational/personal data; only authorized staff should be able to access them.
+- **Cloud sync (Supabase):** Shared workspace table (`workspace_state`) with email/password sign-in and authenticated RLS policies. A local cache remains on-device for offline use.
+- **Reminders:** Daily local pending-ticket notifications are supported (Android notification permission required; reminder time configurable in-app).
+- **Still needed before production use:** role-based access (manager/staff roles), production auth hardening, backup/retention/deletion policy, audit logging, QA on real devices, and release signing/Play-distribution setup.
+
+Doctor travel schedules are sensitive operational/personal data; only authorized staff should be able to access them.
 
 ## Build on a machine with Flutter installed
 
@@ -37,6 +43,18 @@ flutter analyze
 flutter test
 flutter run
 ```
+
+### Supabase configuration
+
+The app is preconfigured for the Supabase project created for this prototype (`oknfyhpxsytssvnssnpl`, ap-south-1) in `lib/supabase_config.dart` (public anon key only; protected by RLS). You can override at build/run time:
+
+```bash
+flutter run \
+  --dart-define=SUPABASE_URL=https://<project-ref>.supabase.co \
+  --dart-define=SUPABASE_ANON_KEY=<anon-or-publishable-key>
+```
+
+The required DB schema is in `supabase/migrations/` (also applied to the configured project).
 
 If the Android wrapper is missing or incomplete, regenerate it with:
 
