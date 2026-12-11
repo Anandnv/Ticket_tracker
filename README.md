@@ -1,41 +1,143 @@
-# Karunya Camp Travel Desk — Android MVP prototype
+# Karunya Camp Travel Desk
 
-A Flutter prototype for tracking doctor travel tickets for Karunya Hrudayalaya / Swizton Medcare camp visits.
+Android Flutter app for managing train-ticket booking work for **Karunya Hrudayalaya** and **Swizton Medcare** camp visits.
 
-## What this prototype does
+It helps staff track doctor camp visits, generate the required Tirur/TCR/TVC train-ticket legs, mark tickets booked, share the latest plan across devices with Supabase, and receive reminder notifications for pending tickets.
 
-- Starts with the December 2026 tour plan shared in the conversation.
-- Imports the same text-style tour plan, parses it, and displays a review step before replacing the current plan.
-- Allows visits to be added, edited, or removed in the Tour plan tab.
-- Generates a ticket checklist for each doctor and camp sequence.
-- Lets staff mark a ticket booked/pending and edit the suggested train travel date.
-- Saves a local cache on device using `shared_preferences` (works offline).
-- Syncs the shared plan and booking status to Supabase when signed in (email/password staff sign-in).
-- Supports daily local pending-ticket reminder notifications (with Android notification permission).
-- Includes tests for route generation, parser behavior, storage migration/reconciliation, and basic app launch.
+## Status
 
-## Route rules currently implemented
+**Working prototype (user-confirmed).**  
+Core workflow, Supabase sync, local reminders, and per-ticket reminders are implemented. Before production rollout, still complete role-based access hardening, backup/retention policy, audit logging, and release QA/signing.
 
-- Tirur is the home station (`TIR`); Thrissur is `TCR`; Trivandrum is `TVC`.
-- For each doctor, visits are sorted by date.
-- Consecutive-day visits are treated as one trip and linked in date order. For example: `TIR → TVC → TCR → TIR`.
-- If the next visit is more than one day later, the current trip returns to Tirur, and the later trip starts from Tirur.
-- A return-to-Tirur leg is generated at the end of every trip.
-- Suggested train travel dates are defaults only. The tour plan provides camp dates, not train departure times, so staff must check and edit the date against the actual itinerary.
+## Features
 
-## Important: not production-ready yet
+### Tour plan & visits
+- Preloaded December 2026 sample plan for quick review.
+- Import monthly tour plan text (paste text), parse doctor visits, and review parsed visits before applying.
+- Add, edit, and delete visits manually.
+- Duplicate-visit detection and parser warnings (unparsed lines / conflicts) during import.
+- Visit list grouped by date and city.
 
-This is a working prototype for review and field validation. Cloud sync and local reminders are wired in code, but the app has **not** been verified on a Flutter-capable device in this sandbox (no APK build / no on-device test run here).
+### Ticket generation (route engine)
+- Generates ticket legs per doctor from camp visits.
+- Stations:
+  - **Tirur** = `TIR` (home/origin/return)
+  - **Thrissur** = `TCR`
+  - **Trivandrum / TVM** = `TVC`
+- Rules:
+  - Visits are sorted by date per doctor.
+  - Consecutive-day visits are treated as one continuous trip.
+  - If the next visit is more than one day later, the trip returns to Tirur and the next trip starts from Tirur.
+  - Every trip ends with a return to Tirur.
+  - Same-station consecutive stays do not create unnecessary inter-city tickets.
+- Suggested travel dates are generated (editable). Camp dates are not treated as confirmed train departure times.
 
-- **Cloud sync (Supabase):** Shared workspace table (`workspace_state`) with email/password sign-in and authenticated RLS policies. A local cache remains on-device for offline use.
-- **Reminders:** Daily local pending-ticket notifications are supported (Android notification permission required; reminder time configurable in-app).
-- **Still needed before production use:** role-based access (manager/staff roles), production auth hardening, backup/retention/deletion policy, audit logging, QA on real devices, and release signing/Play-distribution setup.
+### Ticket workflow
+- Ticket checklist with **Pending/Booked** status.
+- Mark ticket as booked / undo.
+- Edit suggested travel date per ticket.
+- Pending-only filter and doctor filter.
+- Copy pending-ticket summary to clipboard (WhatsApp-friendly).
+- Per-ticket reminder/notification: tap a ticket (or alarm icon) to add/edit/remove a reminder date/time.
 
-Doctor travel schedules are sensitive operational/personal data; only authorized staff should be able to access them.
+### Reminders & notifications
+- Requests notification permission on first app launch (Android).
+- Daily pending-ticket reminder notification (configurable time; enable/disable; test notification).
+- Per-ticket local reminder notifications (stored on-device, rescheduled on startup, cancelled when booked/removed).
+- Android notification receivers configured for scheduled notifications / reboot reschedule.
 
-## Build on a machine with Flutter installed
+### Cloud sync (Supabase)
+- Email/password sign-in (Supabase Auth).
+- Shared workspace sync across devices using Supabase `workspace_state` table.
+- Realtime subscription for remote updates.
+- Local cache remains available offline (`shared_preferences`).
+- Safe sync behavior: local save + cloud push when signed in; remote updates applied locally.
 
-Requires a recent Flutter stable SDK (Flutter 3.27+ / Dart 3.6+; the committed `pubspec.lock` was resolved with Flutter 3.47 / Dart 3.13) and Android SDK. From this folder:
+### Backup / safety
+- Local JSON backup export/copy.
+- Restore from backup JSON.
+- Corrupt local-data recovery screen (does not silently overwrite with demo data).
+- Import reconciliation keeps booking/date overrides where ticket IDs still match.
+
+### UI / app
+- Branded loading screen animation.
+- Butler-mascot app launcher icon assigned for Android mipmaps.
+- Overview dashboard (month/visit/ticket counts, pending/booked stats, sync card, reminders card).
+
+## Route rule examples
+
+- Thrissur Dec 3 → Trivandrum Dec 4 (consecutive days):  
+  `TIR → TCR`, `TCR → TVC`, `TVC → TIR`
+- Trivandrum Dec 21 → Thrissur Dec 22 (consecutive days):  
+  `TIR → TVC`, `TVC → TCR`, `TCR → TIR`
+- Thrissur Dec 3 → Trivandrum Dec 6 (gap > 1 day):  
+  `TIR → TCR`, `TCR → TIR`, `TIR → TVC`, `TVC → TIR`
+
+## Tech stack
+
+- Flutter (Material 3)
+- Dart
+- `shared_preferences` (local cache/settings)
+- `supabase_flutter` (auth + sync + realtime)
+- `flutter_local_notifications` + `timezone` (local reminders)
+- `intl` (date formatting)
+
+## Project structure
+
+```text
+lib/
+  main.dart                # App UI + state + sync/reminder wiring
+  models.dart              # Domain models and normalization helpers
+  route_planner.dart       # Ticket leg generation rules
+  plan_parser.dart         # Tour plan text parser
+  storage.dart             # Local persistence, migration, backup/restore
+  supabase_config.dart     # Supabase URL/key config (public anon/publishable key)
+  supabase_sync.dart       # Supabase auth/sync/realtime service
+  notification_service.dart# Daily + per-ticket local notifications
+
+test/
+  itinerary_test.dart      # Route/parser/reconcile tests
+  storage_test.dart        # Storage migration/corrupt-data/backup tests
+  widget_test.dart         # Basic app smoke tests
+
+supabase/migrations/       # SQL migrations applied to Supabase project
+assets/icon/app_icon.png   # Master app icon
+```
+
+## Supabase setup
+
+The app is preconfigured for the prototype Supabase project in `lib/supabase_config.dart` (public key only; protected by RLS).
+
+- Project ref: `oknfyhpxsytssvnssnpl`
+- URL: `https://oknfyhpxsytssvnssnpl.supabase.co`
+- Migration files: `supabase/migrations/`
+
+Override at build/run time if needed:
+
+```bash
+flutter run \
+  --dart-define=SUPABASE_URL=https://<project-ref>.supabase.co \
+  --dart-define=SUPABASE_ANON_KEY=<anon-or-publishable-key>
+```
+
+### Supabase notes
+- Shared state table: `public.workspace_state` (single-row sync model used by the app).
+- RLS is enabled and restricted to authenticated users.
+- Email/password sign-in is enabled (MVP). Before production, add role-based access (manager/staff), tighter policies, and audit logging.
+- Do **not** commit Supabase service-role keys or DB passwords.
+
+## Android permissions / notifications
+
+Manifest includes:
+- `INTERNET` (Supabase sync)
+- `POST_NOTIFICATIONS` (reminders)
+- `RECEIVE_BOOT_COMPLETED` / `VIBRATE` (scheduled notification support)
+
+The app asks for notification permission on first launch and also when enabling/sending reminders.
+
+## Build & run
+
+Requires a recent Flutter stable SDK (Dart 3.6+ / Flutter 3.27+ recommended; this repo was developed against newer Flutter) and Android SDK.
 
 ```bash
 flutter pub get
@@ -44,32 +146,33 @@ flutter test
 flutter run
 ```
 
-### Supabase configuration
-
-The app is preconfigured for the Supabase project created for this prototype (`oknfyhpxsytssvnssnpl`, ap-south-1) in `lib/supabase_config.dart` (public anon key only; protected by RLS). You can override at build/run time:
-
-```bash
-flutter run \
-  --dart-define=SUPABASE_URL=https://<project-ref>.supabase.co \
-  --dart-define=SUPABASE_ANON_KEY=<anon-or-publishable-key>
-```
-
-The required DB schema is in `supabase/migrations/` (also applied to the configured project).
-
-If the Android wrapper is missing or incomplete, regenerate it with:
-
-```bash
-flutter create --platforms=android --org com.karunya --project-name karunya_camp_travel .
-```
-
-An Android release APK can be built after Firebase configuration and a real release signing config are set up:
+Build APK:
 
 ```bash
 flutter build apk --release
 ```
 
-## Project files
+> Note: Use a real release signing config before distributing APKs (Android release currently uses debug signing unless configured).
 
-- `lib/main.dart` — app UI, tour-plan text parser, local persistence, and route-generation logic.
-- `test/itinerary_test.dart` — route and sample-import tests.
-- `pubspec.yaml` — Flutter package configuration.
+## Validation checklist (recommended)
+
+- Import a real monthly plan and verify parsed visits.
+- Verify generated ticket legs against actual camp schedule.
+- Confirm booking status survives app restart.
+- Confirm Supabase sign-in and two-device sync.
+- Confirm daily reminder permission + delivery.
+- Confirm per-ticket reminder add/edit/remove and delivery.
+- Confirm backup export/restore.
+
+## Known limitations / next production steps
+
+- No role-based manager/staff permissions yet (authenticated users share workspace).
+- No audit log (who changed what/when) beyond basic timestamps.
+- No automatic train booking / IRCTC / PNR integration.
+- No patient/medical records stored (by design).
+- Supabase project/config should be reviewed for company ownership and production security policies.
+- Full on-device QA and release signing/distribution setup still required.
+
+## Change log
+
+See [`changes.md`](./changes.md) for commit-by-commit changes.

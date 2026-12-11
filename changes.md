@@ -245,3 +245,11 @@ This file tracks changes made on each commit/push/PR for this repository.
 
 #### Validation
 - Not run in this sandbox (Flutter/Dart unavailable). User should verify notification permission, scheduling, and reminder delivery on Android device/emulator.
+
+### 2026-12-12 — README updated (app working perfectly)
+
+**Status:** Committed and pushed to `origin/arena/f939e282-ticket-tracker`.
+
+#### Change
+- Rewrote `README.md` with full feature list, setup/build instructions, Supabase config notes, notification/permission details, project structure, validation checklist, and known limitations.
+- Updated to reflect the current working prototype state confirmed by the user.
