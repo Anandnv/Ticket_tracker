@@ -128,3 +128,20 @@ This file tracks changes made on each commit/push/PR for this repository.
 - Not run (Flutter/Dart unavailable in sandbox): `flutter pub get`, `flutter analyze`, `flutter test`, `flutter run`, APK build.
 - Supabase-side verification performed: project created, migrations applied, auth config updated.
 - Needs on-device validation: sign-up/sign-in, two-device sync, notification permission flow, scheduled reminder delivery, and Android boot/reschedule behavior.
+
+### 2026-12-11 — App icon (butler mascot) created and assigned
+
+**Status:** Committed and pushed to `origin/arena/f939e282-ticket-tracker`.
+
+#### Changes
+- Generated a new app icon (user-selected "butler mascot" style, teal brand background) and saved the master as `assets/icon/app_icon.png`.
+- Assigned the icon to Android launcher resources by generating/replacing mipmap icons:
+  - `android/app/src/main/res/mipmap-mdpi/ic_launcher.png` (48x48)
+  - `android/app/src/main/res/mipmap-hdpi/ic_launcher.png` (72x72)
+  - `android/app/src/main/res/mipmap-xhdpi/ic_launcher.png` (96x96)
+  - `android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png` (144x144)
+  - `android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png` (192x192)
+
+#### Notes
+- Legacy launcher PNGs were replaced (works across Android versions). Adaptive-icon XML was not added because the selected artwork is a full-bleed raster icon; adding an adaptive foreground without safe-zone separation could crop badly.
+- No Flutter build was run in this sandbox to visually verify the launcher icon on-device/emulator.
