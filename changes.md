@@ -177,3 +177,15 @@ This file tracks changes made on each commit/push/PR for this repository.
 
 #### Validation
 - Not run in this sandbox (Flutter/Dart unavailable). User should re-run `flutter pub get`.
+
+### 2026-12-11 — Fix failing itinerary/reconcile tests
+
+**Status:** Committed and pushed to `origin/arena/f939e282-ticket-tracker`.
+
+#### Fix
+- Corrected `test/itinerary_test.dart` expectations that wrongly assumed a single camp visit produces 1 ticket leg.
+  - A single visit correctly produces 2 legs (outbound + return), so the "stable leg IDs" test now asserts both IDs.
+  - Reconcile tests now account for the return leg being dropped when a trip continues to a next-day camp, and for 2 dropped legs when a visit date changes.
+
+#### Validation
+- Not run in this sandbox (Flutter/Dart unavailable). User should re-run `flutter test` locally.

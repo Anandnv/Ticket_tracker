@@ -69,7 +69,11 @@ void main() {
         CampVisit(doctor: 'Suhail', date: DateTime(2026, 12, 3, 14, 30), city: CampCity.thrissur),
       ]);
 
-      expect(legs.single.id, 'Suhail|TIR-TCR|2026-12-03');
+      // One visit produces an outbound + return leg.
+      expect(legs.map((l) => l.id).toList(), [
+        'Suhail|TIR-TCR|2026-12-03',
+        'Suhail|TCR-TIR|2026-12-03',
+      ]);
     });
   });
 
@@ -155,10 +159,17 @@ Visit #2: TBD - Dr. Musafir
       final oldLegs = buildTicketLegs([
         CampVisit(doctor: 'Suhail', date: DateTime(2026, 12, 3), city: CampCity.thrissur),
       ]);
+      // Old plan: TIR->TCR (Dec 3), TCR->TIR (Dec 3).
+      expect(oldLegs.map((l) => l.id).toList(), [
+        'Suhail|TIR-TCR|2026-12-03',
+        'Suhail|TCR-TIR|2026-12-03',
+      ]);
+
       final newLegs = buildTicketLegs([
         CampVisit(doctor: 'Suhail', date: DateTime(2026, 12, 3), city: CampCity.thrissur),
         CampVisit(doctor: 'Suhail', date: DateTime(2026, 12, 4), city: CampCity.trivandrum),
       ]);
+      // New plan continues to TVC next day, so the old TCR->TIR return is replaced.
 
       final booked = {for (final l in oldLegs) l.id: true};
       final overrides = {for (final l in oldLegs) l.id: '2026-12-02'};
@@ -169,18 +180,26 @@ Visit #2: TBD - Dr. Musafir
         previousDateOverrides: overrides,
       );
 
-      expect(result.booked[oldLegs.first.id], isTrue);
-      expect(result.dateOverrides[oldLegs.first.id], '2026-12-02');
-      expect(result.droppedBooked, 0);
+      expect(result.booked['Suhail|TIR-TCR|2026-12-03'], isTrue);
+      expect(result.dateOverrides['Suhail|TIR-TCR|2026-12-03'], '2026-12-02');
+      // Old return leg is no longer valid because the trip continues.
+      expect(result.booked.containsKey('Suhail|TCR-TIR|2026-12-03'), isFalse);
+      expect(result.droppedBooked, 1);
+      expect(result.droppedOverrides, 1);
+      expect(result.keptBooked, 1);
     });
 
     test('drops booking state for legs that no longer exist', () {
       final oldLegs = buildTicketLegs([
         CampVisit(doctor: 'Suhail', date: DateTime(2026, 12, 3), city: CampCity.thrissur),
       ]);
+      // Old plan: TIR->TCR, TCR->TIR (2 legs).
+      expect(oldLegs.length, 2);
+
       final newLegs = buildTicketLegs([
         CampVisit(doctor: 'Suhail', date: DateTime(2026, 12, 10), city: CampCity.thrissur),
       ]);
+      // Different camp date => completely different leg IDs.
 
       final result = reconcileState(
         newLegs: newLegs,
@@ -188,9 +207,12 @@ Visit #2: TBD - Dr. Musafir
         previousDateOverrides: {for (final l in oldLegs) l.id: '2026-12-02'},
       );
 
-      expect(result.booked.containsKey(oldLegs.first.id), isFalse);
-      expect(result.droppedBooked, 1);
-      expect(result.droppedOverrides, 1);
+      for (final leg in oldLegs) {
+        expect(result.booked.containsKey(leg.id), isFalse);
+      }
+      expect(result.droppedBooked, 2);
+      expect(result.droppedOverrides, 2);
+      expect(result.keptBooked, 0);
     });
   });
 }
