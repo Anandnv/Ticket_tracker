@@ -4,9 +4,11 @@ This file tracks changes made on each commit/push/PR for this repository.
 
 ## Branch: `arena/f939e282-ticket-tracker`
 
-### 2026-12-11 — Refactor, bug fixes, storage safety, UX improvements, CI (local commit)
+### 2026-12-11 — Refactor, bug fixes, storage safety, UX improvements, CI
 
-**Status:** Code changes committed locally on this branch. Flutter/Dart was not available in the sandbox, so `flutter analyze` / `flutter test` / APK build were **not** executed here. Validate on a machine with Flutter before using for real bookings.
+**Commit:** `cf5ab36` (branch `arena/f939e282-ticket-tracker`)
+
+**Status:** Committed on this branch. Flutter/Dart was not available in the sandbox, so `flutter analyze` / `flutter test` / APK build were **not** executed here. Validate on a machine with Flutter before using for real bookings.
 
 #### Code / behavior fixes
 - **Split the monolithic `lib/main.dart`** into focused modules:
