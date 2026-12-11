@@ -255,3 +255,10 @@ This file tracks changes made on each commit/push/PR for this repository.
 #### Change
 - Rewrote `README.md` with full feature list, setup/build instructions, Supabase config notes, notification/permission details, project structure, validation checklist, and known limitations.
 - Updated to reflect the current working prototype state confirmed by the user.
+
+### 2026-12-12 — Fix analyze warnings in notification permission flow
+
+**Status:** Committed and pushed to `origin/arena/f939e282-ticket-tracker`.
+
+#### Fix
+- Awaited returned Futures inside `requestPermissionIfFirstLaunch()` try/catch to resolve `unawaited_return_in_try_block` warnings.

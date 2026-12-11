@@ -167,10 +167,10 @@ class NotificationService {
       final prefs = await SharedPreferences.getInstance();
       final alreadyRequested = prefs.getBool(_kPermissionRequested) ?? false;
       if (alreadyRequested) {
-        return areNotificationsEnabled();
+        return await areNotificationsEnabled();
       }
       await prefs.setBool(_kPermissionRequested, true);
-      return requestPermission();
+      return await requestPermission();
     } catch (_) {
       return false;
     }
