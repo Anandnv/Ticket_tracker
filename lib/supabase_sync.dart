@@ -1,0 +1,217 @@
+import 'dart:async';
+
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import 'models.dart';
+import 'storage.dart';
+import 'supabase_config.dart';
+
+class SyncResult {
+  const SyncResult({required this.ok, this.message, this.state});
+
+  final bool ok;
+  final String? message;
+  final AppState? state;
+}
+
+class SupabaseSyncService {
+  static bool _initialized = false;
+
+  static bool get isInitialized => _initialized;
+  bool get isConfigured => SupabaseConfig.isConfigured;
+  bool get isReady => SupabaseConfig.isConfigured && _initialized;
+
+  SupabaseClient get _client => Supabase.instance.client;
+
+  User? get currentUser {
+    if (!isReady) return null;
+    return _client.auth.currentUser;
+  }
+
+  Session? get currentSession {
+    if (!isReady) return null;
+    return _client.auth.currentSession;
+  }
+
+  bool get isSignedIn => currentUser != null;
+
+  Stream<AuthState>? get authStateChanges {
+    if (!isReady) return null;
+    return _client.auth.onAuthStateChange;
+  }
+
+  RealtimeChannel? _channel;
+
+  static Future<void> initialize() async {
+    if (!SupabaseConfig.isConfigured || _initialized) return;
+    await Supabase.initialize(
+      url: SupabaseConfig.url,
+      anonKey: SupabaseConfig.anonKey,
+    );
+    _initialized = true;
+  }
+
+  Future<AuthResponse> signIn({
+    required String email,
+    required String password,
+  }) {
+    return _client.auth.signInWithPassword(email: email, password: password);
+  }
+
+  Future<AuthResponse> signUp({
+    required String email,
+    required String password,
+  }) {
+    return _client.auth.signUp(email: email, password: password);
+  }
+
+  Future<void> signOut() async {
+    unsubscribe();
+    await _client.auth.signOut();
+  }
+
+  Future<SyncResult> fetchWorkspaceState() async {
+    if (!isReady) {
+      return const SyncResult(ok: false, message: 'Supabase is not configured.');
+    }
+    if (!isSignedIn) {
+      return const SyncResult(ok: false, message: 'Not signed in.');
+    }
+    try {
+      final row = await _client
+          .from('workspace_state')
+          .select('visits, booked, date_overrides, updated_at')
+          .eq('id', 'default')
+          .maybeSingle();
+
+      if (row == null) {
+        return const SyncResult(ok: true, message: 'No shared workspace state yet.', state: null);
+      }
+
+      final state = _stateFromRow(Map<String, dynamic>.from(row));
+      return SyncResult(ok: true, state: state);
+    } catch (e) {
+      return SyncResult(ok: false, message: 'Could not load shared data: $e');
+    }
+  }
+
+  Future<SyncResult> pushWorkspaceState(AppState state) async {
+    if (!isReady) {
+      return const SyncResult(ok: false, message: 'Supabase is not configured.');
+    }
+    if (!isSignedIn) {
+      return const SyncResult(ok: false, message: 'Not signed in.');
+    }
+    try {
+      final userId = currentUser?.id;
+      await _client.from('workspace_state').upsert({
+        'id': 'default',
+        'visits': state.visits
+            .map((v) => {
+                  'doctor': v.doctor,
+                  'date': dateKey(v.date),
+                  'city': v.city.name,
+                })
+            .toList(),
+        'booked': state.booked,
+        'date_overrides': state.dateOverrides,
+        'updated_by': userId,
+      });
+      return const SyncResult(ok: true);
+    } catch (e) {
+      return SyncResult(ok: false, message: 'Could not sync to cloud: $e');
+    }
+  }
+
+  /// Subscribes to realtime updates on the shared workspace row.
+  /// Calls [onChange] with the latest state when a remote change arrives.
+  void subscribe(void Function(AppState state) onChange) {
+    if (!isReady || !isSignedIn) return;
+    unsubscribe();
+    _channel = _client
+        .channel('workspace_state_changes')
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'workspace_state',
+          callback: (payload) {
+            final record = payload.newRecord;
+            if (record.isEmpty) return;
+            try {
+              final state = _stateFromRow(Map<String, dynamic>.from(record));
+              onChange(state);
+            } catch (_) {
+              // Ignore malformed realtime payloads; next manual refresh will recover.
+            }
+          },
+        )
+        .subscribe();
+  }
+
+  void unsubscribe() {
+    final channel = _channel;
+    _channel = null;
+    if (channel != null) {
+      try {
+        _client.removeChannel(channel);
+      } catch (_) {
+        // Ignore teardown errors.
+      }
+    }
+  }
+
+  AppState _stateFromRow(Map<String, dynamic> row) {
+    final visitsRaw = row['visits'];
+    final visits = <CampVisit>[];
+    if (visitsRaw is List) {
+      for (final item in visitsRaw) {
+        if (item is Map) {
+          try {
+            final map = Map<String, dynamic>.from(item);
+            final doctor = normalizeDoctorName((map['doctor'] ?? '').toString());
+            final date = DateTime.tryParse((map['date'] ?? '').toString());
+            final cityName = (map['city'] ?? '').toString();
+            final city = CampCity.values.where((c) => c.name == cityName).firstOrNull;
+            if (doctor.isEmpty || date == null || city == null) continue;
+            visits.add(CampVisit(doctor: doctor, date: dateOnly(date), city: city));
+          } catch (_) {
+            // Skip malformed visit rows.
+          }
+        }
+      }
+    }
+    visits.sort((a, b) {
+      final byDate = a.date.compareTo(b.date);
+      if (byDate != 0) return byDate;
+      final byCity = a.city.label.compareTo(b.city.label);
+      if (byCity != 0) return byCity;
+      return a.doctor.compareTo(b.doctor);
+    });
+
+    final booked = <String, bool>{};
+    final bookedRaw = row['booked'];
+    if (bookedRaw is Map) {
+      for (final entry in bookedRaw.entries) {
+        if (entry.value is bool) {
+          booked[entry.key.toString()] = entry.value as bool;
+        }
+      }
+    }
+
+    final dateOverrides = <String, String>{};
+    final overridesRaw = row['date_overrides'];
+    if (overridesRaw is Map) {
+      for (final entry in overridesRaw.entries) {
+        final value = entry.value;
+        if (value is String) {
+          final parsed = DateTime.tryParse(value);
+          if (parsed != null) {
+            dateOverrides[entry.key.toString()] = dateKey(dateOnly(parsed));
+          }
+        }
+      }
+    }
+
+    return AppState(visits: visits, booked: booked, dateOverrides: dateOverrides);
+  }
+}

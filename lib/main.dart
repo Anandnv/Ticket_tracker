@@ -3,16 +3,37 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import 'models.dart';
+import 'notification_service.dart';
 import 'plan_parser.dart';
 import 'route_planner.dart';
 import 'storage.dart';
+import 'supabase_config.dart';
+import 'supabase_sync.dart';
 
 export 'models.dart';
 export 'plan_parser.dart';
 export 'route_planner.dart';
 export 'storage.dart';
 
-void main() => runApp(const KarunyaTravelApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+
+  // Supabase is optional at runtime: if init fails, the app still works locally.
+  try {
+    await SupabaseSyncService.initialize();
+  } catch (e) {
+    debugPrint('Supabase init failed: $e');
+  }
+
+  // Notifications are best-effort; permission is requested from the UI.
+  try {
+    await NotificationService.instance.initialize();
+  } catch (e) {
+    debugPrint('Notification init failed: $e');
+  }
+
+  runApp(const KarunyaTravelApp());
+}
 
 // ── App shell ────────────────────────────────────────────────────────────────
 
@@ -53,6 +74,7 @@ class TravelHome extends StatefulWidget {
 
 class _TravelHomeState extends State<TravelHome> {
   final AppStorage _storage = AppStorage();
+  final SupabaseSyncService _sync = SupabaseSyncService();
 
   int _tab = 0;
   List<CampVisit> _visits = [];
@@ -65,6 +87,16 @@ class _TravelHomeState extends State<TravelHome> {
   String? _rawCorruptBackup;
   bool _usedDemoData = false;
 
+  // Sync state
+  bool _syncing = false;
+  String _syncStatus = 'Local only';
+  DateTime? _lastSyncedAt;
+  bool _applyingRemote = false;
+
+  // Reminder state
+  ReminderSettings _reminderSettings = const ReminderSettings(enabled: false, hour: 9, minute: 0);
+  bool _notificationPermissionGranted = false;
+
   List<TicketLeg> get _legs => buildTicketLegs(_visits);
   int get _pendingCount => _legs.where((t) => !(_booked[t.id] ?? false)).length;
   int get _bookedCount => _legs.length - _pendingCount;
@@ -74,10 +106,19 @@ class _TravelHomeState extends State<TravelHome> {
     return names;
   }
 
+  bool get _isSignedIn => _sync.isReady && _sync.isSignedIn;
+  String? get _signedInEmail => _sync.currentUser?.email;
+
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _sync.unsubscribe();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -94,6 +135,62 @@ class _TravelHomeState extends State<TravelHome> {
         _rawCorruptBackup = result.rawBackup;
       }
     });
+
+    await _initAfterLoad();
+  }
+
+  Future<void> _initAfterLoad() async {
+    await _loadReminderSettings();
+
+    if (_sync.isReady) {
+      _syncStatus = _isSignedIn ? 'Signed in' : 'Not signed in';
+      // Listen for auth changes.
+      _sync.authStateChanges?.listen((_) {
+        if (!mounted) return;
+        setState(() {
+          _syncStatus = _isSignedIn ? 'Signed in' : 'Not signed in';
+        });
+        if (_isSignedIn) {
+          _pullRemote(showFeedback: false);
+          _subscribeRealtime();
+        } else {
+          _sync.unsubscribe();
+        }
+      });
+
+      if (_isSignedIn) {
+        await _pullRemote(showFeedback: false);
+        _subscribeRealtime();
+      }
+    } else {
+      _syncStatus = SupabaseConfig.isConfigured
+          ? 'Cloud sync unavailable'
+          : 'Cloud sync not configured';
+    }
+
+    await _refreshReminderSchedule();
+    if (mounted) setState(() {});
+  }
+
+  void _subscribeRealtime() {
+    _sync.subscribe((remote) async {
+      if (!mounted || _applyingRemote) return;
+      _applyingRemote = true;
+      try {
+        setState(() {
+          _visits = [...remote.visits]..sort(_compareVisits);
+          _booked = {...remote.booked};
+          _dateOverrides = {...remote.dateOverrides};
+          _usedDemoData = false;
+          _lastSyncedAt = DateTime.now();
+          _syncStatus = 'Synced';
+        });
+        await _storage.save(_state);
+        await _refreshReminderSchedule();
+      } finally {
+        _applyingRemote = false;
+      }
+    });
   }
 
   AppState get _state => AppState(
@@ -104,6 +201,10 @@ class _TravelHomeState extends State<TravelHome> {
 
   Future<void> _save() async {
     await _storage.save(_state);
+    await _refreshReminderSchedule();
+    if (_isSignedIn && !_applyingRemote) {
+      await _pushRemote(showFeedback: false);
+    }
   }
 
   int _compareVisits(CampVisit a, CampVisit b) {
@@ -121,6 +222,336 @@ class _TravelHomeState extends State<TravelHome> {
     return parsed != null ? dateOnly(parsed) : leg.suggestedDate;
   }
 
+  Future<void> _pullRemote({bool showFeedback = true}) async {
+    if (!_isSignedIn) return;
+    setState(() => _syncing = true);
+    final result = await _sync.fetchWorkspaceState();
+    if (!mounted) return;
+
+    if (!result.ok) {
+      setState(() {
+        _syncing = false;
+        _syncStatus = 'Sync error';
+      });
+      if (showFeedback) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(result.message ?? 'Could not sync.')),
+        );
+      }
+      return;
+    }
+
+    final remote = result.state;
+    if (remote == null || (remote.visits.isEmpty && remote.booked.isEmpty && remote.dateOverrides.isEmpty)) {
+      // No remote state yet: push local state if it looks real.
+      if (_visits.isNotEmpty) {
+        await _pushRemote(showFeedback: false);
+      }
+      setState(() {
+        _syncing = false;
+        _syncStatus = 'Signed in';
+        _lastSyncedAt = DateTime.now();
+      });
+      if (showFeedback && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('No shared plan found in cloud yet. Local plan kept.')),
+        );
+      }
+      return;
+    }
+
+    _applyingRemote = true;
+    try {
+      setState(() {
+        _visits = [...remote.visits]..sort(_compareVisits);
+        _booked = {...remote.booked};
+        _dateOverrides = {...remote.dateOverrides};
+        _usedDemoData = false;
+        _syncing = false;
+        _syncStatus = 'Synced';
+        _lastSyncedAt = DateTime.now();
+      });
+      await _storage.save(_state);
+      await _refreshReminderSchedule();
+    } finally {
+      _applyingRemote = false;
+    }
+
+    if (showFeedback && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Synced from cloud.')),
+      );
+    }
+  }
+
+  Future<void> _pushRemote({bool showFeedback = true}) async {
+    if (!_isSignedIn) {
+      if (showFeedback && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Sign in to sync with the cloud.')),
+        );
+      }
+      return;
+    }
+    setState(() => _syncing = true);
+    final result = await _sync.pushWorkspaceState(_state);
+    if (!mounted) return;
+    setState(() {
+      _syncing = false;
+      _syncStatus = result.ok ? 'Synced' : 'Sync error';
+      if (result.ok) _lastSyncedAt = DateTime.now();
+    });
+    if (showFeedback) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(result.ok ? 'Synced to cloud.' : (result.message ?? 'Sync failed.'))),
+      );
+    }
+  }
+
+  Future<void> _signInDialog() async {
+    if (!_sync.isReady) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Supabase is not configured in this build.')),
+      );
+      return;
+    }
+
+    final emailController = TextEditingController();
+    final passwordController = TextEditingController();
+    var isSignUp = false;
+    var busy = false;
+    String? error;
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text(isSignUp ? 'Create staff account' : 'Sign in for sync'),
+          content: SizedBox(
+            width: 420,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Sign in to share the tour plan and ticket status across manager/staff devices.',
+                  style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade700),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: emailController,
+                  keyboardType: TextInputType.emailAddress,
+                  autofillHints: const [AutofillHints.email],
+                  decoration: const InputDecoration(
+                    labelText: 'Email',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: passwordController,
+                  obscureText: true,
+                  autofillHints: const [AutofillHints.password],
+                  decoration: const InputDecoration(
+                    labelText: 'Password',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                if (error != null) ...[
+                  const SizedBox(height: 10),
+                  Text(error!, style: const TextStyle(color: Color(0xffb42318), fontSize: 12)),
+                ],
+                const SizedBox(height: 8),
+                TextButton(
+                  onPressed: busy
+                      ? null
+                      : () => setDialogState(() {
+                            isSignUp = !isSignUp;
+                            error = null;
+                          }),
+                  child: Text(isSignUp ? 'Already have an account? Sign in' : 'Need an account? Create one'),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: busy ? null : () => Navigator.pop(dialogContext),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: busy
+                  ? null
+                  : () async {
+                      final email = emailController.text.trim();
+                      final password = passwordController.text;
+                      if (email.isEmpty || password.isEmpty) {
+                        setDialogState(() => error = 'Enter email and password.');
+                        return;
+                      }
+                      setDialogState(() {
+                        busy = true;
+                        error = null;
+                      });
+                      try {
+                        if (isSignUp) {
+                          final res = await _sync.signUp(email: email, password: password);
+                          if (res.session == null && res.user != null) {
+                            // Email confirmation may be required depending on project settings.
+                            setDialogState(() {
+                              busy = false;
+                              error = 'Account created. Check your email to confirm, then sign in.';
+                            });
+                            return;
+                          }
+                        } else {
+                          await _sync.signIn(email: email, password: password);
+                        }
+                        if (!dialogContext.mounted) return;
+                        Navigator.pop(dialogContext);
+                      } catch (e) {
+                        setDialogState(() {
+                          busy = false;
+                          error = e.toString();
+                        });
+                      }
+                    },
+              child: busy
+                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                  : Text(isSignUp ? 'Create account' : 'Sign in'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    emailController.dispose();
+    passwordController.dispose();
+
+    if (!mounted) return;
+    if (_isSignedIn) {
+      setState(() => _syncStatus = 'Signed in');
+      await _pullRemote(showFeedback: false);
+      _subscribeRealtime();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Signed in as ${_signedInEmail ?? 'staff user'}.')),
+      );
+    }
+  }
+
+  Future<void> _signOut() async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Sign out?'),
+        content: const Text(
+          'Cloud sync will stop on this device. The local copy of the plan will remain on this device.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          FilledButton.tonal(onPressed: () => Navigator.pop(context, true), child: const Text('Sign out')),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+    await _sync.signOut();
+    if (!mounted) return;
+    setState(() => _syncStatus = 'Signed out');
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Signed out.')),
+    );
+  }
+
+  Future<void> _loadReminderSettings() async {
+    try {
+      final settings = await NotificationService.instance.loadSettings();
+      final enabled = await NotificationService.instance.areNotificationsEnabled();
+      if (!mounted) return;
+      setState(() {
+        _reminderSettings = settings;
+        _notificationPermissionGranted = enabled;
+      });
+    } catch (_) {
+      // Keep defaults.
+    }
+  }
+
+  Future<void> _refreshReminderSchedule() async {
+    try {
+      await NotificationService.instance.scheduleDailyReminder(
+        settings: _reminderSettings,
+        pendingCount: _pendingCount,
+      );
+    } catch (_) {
+      // Best-effort; do not block the main flow.
+    }
+  }
+
+  Future<void> _toggleReminders(bool enabled) async {
+    if (enabled) {
+      final granted = await NotificationService.instance.requestPermission();
+      if (!mounted) return;
+      setState(() => _notificationPermissionGranted = granted);
+      if (!granted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Notification permission was not granted. Enable it in Android settings.')),
+        );
+        // Still save the preference so it activates once permission is granted.
+      }
+    }
+
+    final next = _reminderSettings.copyWith(enabled: enabled);
+    setState(() => _reminderSettings = next);
+    await NotificationService.instance.saveSettings(next);
+    await _refreshReminderSchedule();
+
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          enabled
+              ? 'Daily reminder ${_notificationPermissionGranted ? 'scheduled' : 'saved'} for ${next.timeLabel}.'
+              : 'Daily reminders turned off.',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pickReminderTime() async {
+    final initial = TimeOfDay(hour: _reminderSettings.hour, minute: _reminderSettings.minute);
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: initial,
+      helpText: 'Daily reminder time',
+    );
+    if (picked == null) return;
+    final next = _reminderSettings.copyWith(hour: picked.hour, minute: picked.minute);
+    setState(() => _reminderSettings = next);
+    await NotificationService.instance.saveSettings(next);
+    await _refreshReminderSchedule();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Reminder time set to ${next.timeLabel}.')),
+    );
+  }
+
+  Future<void> _sendTestNotification() async {
+    final granted = await NotificationService.instance.requestPermission();
+    if (!mounted) return;
+    setState(() => _notificationPermissionGranted = granted);
+    if (!granted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Notification permission is required. Enable it in Android settings.')),
+      );
+      return;
+    }
+    await NotificationService.instance.showNow(pendingCount: _pendingCount);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Test notification sent.')),
+    );
+  }
   Future<void> _setBooked(TicketLeg leg, bool value) async {
     setState(() => _booked[leg.id] = value);
     await _save();
@@ -626,6 +1057,82 @@ class _TravelHomeState extends State<TravelHome> {
     );
   }
 
+  Future<void> _showReminderSettings() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setSheetState) {
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Daily pending-ticket reminder',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Get a daily notification with the number of pending train tickets. You can also send a test notification now.',
+                    style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade700),
+                  ),
+                  const SizedBox(height: 14),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Enable daily reminder'),
+                    subtitle: Text(_reminderSettings.enabled
+                        ? 'Scheduled for ${_reminderSettings.timeLabel}'
+                        : 'Off'),
+                    value: _reminderSettings.enabled,
+                    onChanged: (value) async {
+                      await _toggleReminders(value);
+                      setSheetState(() {});
+                    },
+                  ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.schedule),
+                    title: const Text('Reminder time'),
+                    subtitle: Text(_reminderSettings.timeLabel),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () async {
+                      await _pickReminderTime();
+                      setSheetState(() {});
+                    },
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () async {
+                            await _sendTestNotification();
+                            setSheetState(() {});
+                          },
+                          icon: const Icon(Icons.notifications_active_outlined),
+                          label: const Text('Send test notification'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Android may ask for notification permission. If reminders do not appear, allow notifications for this app in system settings.',
+                    style: TextStyle(fontSize: 11, color: Colors.blueGrey.shade600),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    if (mounted) setState(() {});
+  }
+
   void _showActionsSheet() {
     showModalBottomSheet<void>(
       context: context,
@@ -641,6 +1148,41 @@ class _TravelHomeState extends State<TravelHome> {
               onTap: () {
                 Navigator.pop(context);
                 _copyPendingTickets();
+              },
+            ),
+            if (_sync.isReady)
+              ListTile(
+                leading: Icon(_isSignedIn ? Icons.cloud_done_outlined : Icons.cloud_outlined),
+                title: Text(_isSignedIn ? 'Sync now' : 'Sign in for cloud sync'),
+                subtitle: Text(_isSignedIn
+                    ? (_signedInEmail ?? 'Signed in')
+                    : 'Share plan and booking status across devices'),
+                onTap: () {
+                  Navigator.pop(context);
+                  if (_isSignedIn) {
+                    _pullRemote(showFeedback: true);
+                  } else {
+                    _signInDialog();
+                  }
+                },
+              ),
+            if (_isSignedIn)
+              ListTile(
+                leading: const Icon(Icons.logout),
+                title: const Text('Sign out'),
+                subtitle: const Text('Stop cloud sync on this device'),
+                onTap: () {
+                  Navigator.pop(context);
+                  _signOut();
+                },
+              ),
+            ListTile(
+              leading: const Icon(Icons.notifications_active_outlined),
+              title: Text(_reminderSettings.enabled ? 'Reminder: ${_reminderSettings.timeLabel}' : 'Daily reminders off'),
+              subtitle: const Text('Daily pending-ticket reminder notification'),
+              onTap: () {
+                Navigator.pop(context);
+                _showReminderSettings();
               },
             ),
             ListTile(
@@ -710,6 +1252,26 @@ class _TravelHomeState extends State<TravelHome> {
           ],
         ),
         actions: [
+          if (_sync.isReady)
+            IconButton(
+              tooltip: _isSignedIn ? 'Cloud sync: $_syncStatus' : 'Sign in for cloud sync',
+              onPressed: _syncing
+                  ? null
+                  : () {
+                      if (_isSignedIn) {
+                        _pullRemote(showFeedback: true);
+                      } else {
+                        _signInDialog();
+                      }
+                    },
+              icon: _syncing
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Icon(_isSignedIn ? Icons.cloud_done_outlined : Icons.cloud_off_outlined),
+            ),
           IconButton(
             tooltip: 'Copy pending tickets',
             onPressed: _copyPendingTickets,
@@ -883,6 +1445,10 @@ class _TravelHomeState extends State<TravelHome> {
         else
           ...upcoming.map((leg) => _ticketCard(leg, compact: true)),
         const SizedBox(height: 12),
+        _syncCard(),
+        const SizedBox(height: 10),
+        _reminderCard(),
+        const SizedBox(height: 12),
         Card(
           child: Padding(
             padding: const EdgeInsets.all(16),
@@ -898,7 +1464,7 @@ class _TravelHomeState extends State<TravelHome> {
                       const Text('Prototype safety note', style: TextStyle(fontWeight: FontWeight.w700)),
                       const SizedBox(height: 4),
                       Text(
-                        'Data is stored on this device only. Booking status is reconciled when the plan changes, but always confirm suggested travel dates against the actual train timetable before booking. For production use, connect Firebase sync, auth, backups, and notifications.',
+                        'Data is cached on this device. When signed in, changes sync to the shared Supabase workspace for manager/staff devices. Always confirm suggested travel dates against the actual train timetable before booking.',
                         style: TextStyle(color: Colors.blueGrey.shade700, height: 1.35, fontSize: 12),
                       ),
                     ],
@@ -1000,6 +1566,129 @@ class _TravelHomeState extends State<TravelHome> {
                 TextButton(
                   onPressed: _startEmpty,
                   child: const Text('Start empty'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _syncCard() {
+    final signedIn = _isSignedIn;
+    final ready = _sync.isReady;
+    final subtitle = !ready
+        ? (SupabaseConfig.isConfigured
+            ? 'Supabase is configured, but cloud sync could not be initialized. Check your connection and restart the app.'
+            : 'Supabase is not configured for this build.')
+        : signedIn
+            ? 'Signed in as ${_signedInEmail ?? 'staff user'}. $_syncStatus${_lastSyncedAt != null ? ' · ${DateFormat('d MMM, h:mm a').format(_lastSyncedAt!)}' : ''}'
+            : 'Sign in to share the plan and booking status across manager/staff devices.';
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  signedIn ? Icons.cloud_done_outlined : Icons.cloud_outlined,
+                  color: const Color(0xff0d8178),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Cloud sync (Supabase)', style: TextStyle(fontWeight: FontWeight.w700)),
+                      const SizedBox(height: 4),
+                      Text(
+                        subtitle,
+                        style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade700, height: 1.35),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                if (ready && !signedIn)
+                  FilledButton.tonalIcon(
+                    onPressed: _signInDialog,
+                    icon: const Icon(Icons.login),
+                    label: const Text('Sign in'),
+                  ),
+                if (ready && signedIn)
+                  OutlinedButton.icon(
+                    onPressed: _syncing ? null : () => _pullRemote(showFeedback: true),
+                    icon: const Icon(Icons.sync),
+                    label: const Text('Sync now'),
+                  ),
+                if (ready && signedIn)
+                  TextButton(
+                    onPressed: _signOut,
+                    child: const Text('Sign out'),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _reminderCard() {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.notifications_active_outlined, color: Color(0xff0d8178)),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Daily pending-ticket reminder', style: TextStyle(fontWeight: FontWeight.w700)),
+                      const SizedBox(height: 4),
+                      Text(
+                        _reminderSettings.enabled
+                            ? 'Scheduled daily at ${_reminderSettings.timeLabel}. ${_notificationPermissionGranted ? 'Notifications allowed.' : 'Notification permission may be needed.'}'
+                            : 'Get a daily reminder when tickets are still pending.',
+                        style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade700, height: 1.35),
+                      ),
+                    ],
+                  ),
+                ),
+                Switch(
+                  value: _reminderSettings.enabled,
+                  onChanged: _toggleReminders,
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: _pickReminderTime,
+                  icon: const Icon(Icons.schedule),
+                  label: Text('Time: ${_reminderSettings.timeLabel}'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _sendTestNotification,
+                  icon: const Icon(Icons.notification_add_outlined),
+                  label: const Text('Test notification'),
                 ),
               ],
             ),
