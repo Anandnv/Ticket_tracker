@@ -1,6 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application
-        android:label="karunya_camp_travel"
+        android:label="Karunya Travel Desk"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity
