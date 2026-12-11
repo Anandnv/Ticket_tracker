@@ -46,6 +46,7 @@ class NotificationService {
   static const String _kEnabled = 'reminder.enabled';
   static const String _kHour = 'reminder.hour';
   static const String _kMinute = 'reminder.minute';
+  static const String _kPermissionRequested = 'permissions.requested.v1';
 
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
@@ -122,6 +123,22 @@ class NotificationService {
     try {
       final enabled = await android.areNotificationsEnabled();
       return enabled ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Requests notification permission once on first launch.
+  /// On later launches returns current enabled status.
+  Future<bool> requestPermissionIfFirstLaunch() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final alreadyRequested = prefs.getBool(_kPermissionRequested) ?? false;
+      if (alreadyRequested) {
+        return areNotificationsEnabled();
+      }
+      await prefs.setBool(_kPermissionRequested, true);
+      return requestPermission();
     } catch (_) {
       return false;
     }

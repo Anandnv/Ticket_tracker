@@ -204,3 +204,14 @@ This file tracks changes made on each commit/push/PR for this repository.
 
 #### Validation
 - Not run in this sandbox (Flutter/Dart unavailable). User should re-run `flutter pub get` and `flutter run`.
+
+### 2026-12-12 — Ask notification permission on first app open
+
+**Status:** Committed and pushed to `origin/arena/f939e282-ticket-tracker`.
+
+#### Change
+- Added first-launch permission request for Android notifications (`POST_NOTIFICATIONS`) when the app opens.
+- Permission request is remembered (one-time prompt flag in local storage); later launches only refresh current permission status.
+
+#### Validation
+- Not run in this sandbox (Flutter/Dart unavailable). User should verify on Android device/emulator.

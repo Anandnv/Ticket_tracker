@@ -139,7 +139,18 @@ class _TravelHomeState extends State<TravelHome> {
     await _initAfterLoad();
   }
 
+  Future<void> _requestStartupPermissions() async {
+    try {
+      final granted = await NotificationService.instance.requestPermissionIfFirstLaunch();
+      if (!mounted) return;
+      setState(() => _notificationPermissionGranted = granted);
+    } catch (_) {
+      // Best-effort; app continues without notification permission.
+    }
+  }
+
   Future<void> _initAfterLoad() async {
+    await _requestStartupPermissions();
     await _loadReminderSettings();
 
     if (_sync.isReady) {
