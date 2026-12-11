@@ -1,217 +1,44 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+
+import 'models.dart';
+import 'plan_parser.dart';
+import 'route_planner.dart';
+import 'storage.dart';
+
+export 'models.dart';
+export 'plan_parser.dart';
+export 'route_planner.dart';
+export 'storage.dart';
 
 void main() => runApp(const KarunyaTravelApp());
-
-// ── Domain models and route planner ─────────────────────────────────────────
-
-enum CampCity { thrissur, trivandrum }
-
-extension CampCityLabel on CampCity {
-  String get label => this == CampCity.thrissur ? 'Thrissur' : 'Trivandrum';
-  String get station => this == CampCity.thrissur ? 'TCR' : 'TVC';
-}
-
-class CampVisit {
-  const CampVisit({required this.doctor, required this.date, required this.city});
-  final String doctor;
-  final DateTime date;
-  final CampCity city;
-
-  Map<String, dynamic> toJson() => {
-        'doctor': doctor,
-        'date': date.toIso8601String(),
-        'city': city.name,
-      };
-
-  factory CampVisit.fromJson(Map<String, dynamic> json) => CampVisit(
-        doctor: json['doctor'] as String,
-        date: DateTime.parse(json['date'] as String),
-        city: CampCity.values.firstWhere((c) => c.name == json['city']),
-      );
-}
-
-class TicketLeg {
-  const TicketLeg({
-    required this.id,
-    required this.doctor,
-    required this.from,
-    required this.to,
-    required this.suggestedDate,
-    required this.campCity,
-    required this.campDate,
-    required this.kind,
-  });
-
-  final String id;
-  final String doctor;
-  final String from;
-  final String to;
-  final DateTime suggestedDate;
-  final CampCity campCity;
-  final DateTime campDate;
-  final String kind;
-}
-
-/// Visits on consecutive calendar days belong to one trip. A gap of more than
-/// one day closes the trip back to Tirur; the next trip starts in Tirur.
-List<TicketLeg> buildTicketLegs(List<CampVisit> visits) {
-  final byDoctor = <String, List<CampVisit>>{};
-  for (final visit in visits) {
-    byDoctor.putIfAbsent(visit.doctor, () => []).add(visit);
-  }
-
-  final result = <TicketLeg>[];
-  for (final entry in byDoctor.entries) {
-    final ordered = [...entry.value]..sort((a, b) => a.date.compareTo(b.date));
-    if (ordered.isEmpty) continue;
-
-    var trip = <CampVisit>[];
-    void finishTrip() {
-      if (trip.isEmpty) return;
-      var current = 'TIR';
-      CampVisit? previous;
-      for (final visit in trip) {
-        final destination = visit.city.station;
-        if (current != destination) {
-          // If travelling between two camp cities, suggest travel on the day
-          // of the preceding camp. The user can edit this date before booking.
-          final suggested = current == 'TIR' || previous == null
-              ? visit.date
-              : previous.date;
-          result.add(TicketLeg(
-            id: '${entry.key}|${current}-$destination|${visit.date.toIso8601String().substring(0, 10)}',
-            doctor: entry.key,
-            from: current,
-            to: destination,
-            suggestedDate: suggested,
-            campCity: visit.city,
-            campDate: visit.date,
-            kind: current == 'TIR' ? 'To camp' : 'Between camps',
-          ));
-          current = destination;
-        }
-        previous = visit;
-      }
-      if (current != 'TIR' && previous != null) {
-        result.add(TicketLeg(
-          id: '${entry.key}|$current-TIR|${previous.date.toIso8601String().substring(0, 10)}',
-          doctor: entry.key,
-          from: current,
-          to: 'TIR',
-          suggestedDate: previous.date,
-          campCity: previous.city,
-          campDate: previous.date,
-          kind: 'Return to Tirur',
-        ));
-      }
-      trip = [];
-    }
-
-    for (final visit in ordered) {
-      if (trip.isNotEmpty) {
-        final days = visit.date.difference(trip.last.date).inDays;
-        if (days > 1) finishTrip();
-      }
-      trip.add(visit);
-    }
-    finishTrip();
-  }
-
-  result.sort((a, b) {
-    final byDate = a.suggestedDate.compareTo(b.suggestedDate);
-    return byDate != 0 ? byDate : a.doctor.compareTo(b.doctor);
-  });
-  return result;
-}
-
-// ── Sample plan from the supplied December tour schedule ─────────────────────
-
-List<CampVisit> decemberDemo() => [
-      CampVisit(doctor: 'Suhail', date: DateTime(2026, 12, 3), city: CampCity.thrissur),
-      CampVisit(doctor: 'Suhail', date: DateTime(2026, 12, 4), city: CampCity.trivandrum),
-      CampVisit(doctor: 'Tahsin', date: DateTime(2026, 12, 10), city: CampCity.thrissur),
-      CampVisit(doctor: 'Musafir', date: DateTime(2026, 12, 10), city: CampCity.thrissur),
-      CampVisit(doctor: 'Tahsin', date: DateTime(2026, 12, 11), city: CampCity.trivandrum),
-      CampVisit(doctor: 'Musafir', date: DateTime(2026, 12, 11), city: CampCity.trivandrum),
-      CampVisit(doctor: 'Musthafa', date: DateTime(2026, 12, 11), city: CampCity.trivandrum),
-      CampVisit(doctor: 'Musafir', date: DateTime(2026, 12, 17), city: CampCity.thrissur),
-      CampVisit(doctor: 'Tahsin', date: DateTime(2026, 12, 21), city: CampCity.trivandrum),
-      CampVisit(doctor: 'Musafir', date: DateTime(2026, 12, 21), city: CampCity.trivandrum),
-      CampVisit(doctor: 'Musthafa', date: DateTime(2026, 12, 21), city: CampCity.trivandrum),
-      CampVisit(doctor: 'Tahsin', date: DateTime(2026, 12, 22), city: CampCity.thrissur),
-      CampVisit(doctor: 'Musafir', date: DateTime(2026, 12, 22), city: CampCity.thrissur),
-      CampVisit(doctor: 'Musafir', date: DateTime(2026, 12, 29), city: CampCity.trivandrum),
-    ];
-
-// Parses the supplied text style. It deliberately returns visits for review;
-// imports are not silently saved as final schedules.
-List<CampVisit> parseTourPlan(String text) {
-  final monthMatch = RegExp(r'VISIT\s+([A-Za-z]+)\s+(20\d{2})', caseSensitive: false).firstMatch(text);
-  if (monthMatch == null) throw const FormatException('Could not find a heading like “VISIT DECEMBER 2026”.');
-  final month = _monthNumber(monthMatch.group(1)!);
-  final year = int.parse(monthMatch.group(2)!);
-  CampCity? currentCity;
-  final visits = <CampVisit>[];
-  final visitLine = RegExp(
-    r'Visit\s*#?\s*\d+\s*:\s*(?:[A-Za-z]+\s+)?(\d{1,2})(?:st|nd|rd|th)?(?:\s*\([^)]*\))?\s*[-–]\s*(.*)',
-    caseSensitive: false,
-  );
-  final doctorPattern = RegExp(r'Dr\.?\s+([A-Za-z]+)', caseSensitive: false);
-
-  for (final rawLine in const LineSplitter().convert(text)) {
-    final line = rawLine.trim();
-    final lower = line.toLowerCase();
-    if (lower.contains('thrissur') || lower.contains('trissur')) {
-      currentCity = CampCity.thrissur;
-      continue;
-    }
-    if (RegExp(r'\btvm\b').hasMatch(lower) || lower.contains('trivandrum')) {
-      currentCity = CampCity.trivandrum;
-      continue;
-    }
-    final match = visitLine.firstMatch(line);
-    if (match == null || currentCity == null) continue;
-    final day = int.parse(match.group(1)!);
-    final doctors = doctorPattern
-        .allMatches(match.group(2)!)
-        .map((m) => _titleCase(m.group(1)!))
-        .toSet();
-    for (final doctor in doctors) {
-      visits.add(CampVisit(doctor: doctor, date: DateTime(year, month, day), city: currentCity));
-    }
-  }
-  if (visits.isEmpty) throw const FormatException('No visits found. Check that city headings and “Visit #” lines are included.');
-  return visits;
-}
-
-int _monthNumber(String value) {
-  final month = value.toLowerCase().substring(0, 3);
-  const months = {'jan': 1, 'feb': 2, 'mar': 3, 'apr': 4, 'may': 5, 'jun': 6, 'jul': 7, 'aug': 8, 'sep': 9, 'oct': 10, 'nov': 11, 'dec': 12};
-  final result = months[month];
-  if (result == null) throw FormatException('Unknown month: $value');
-  return result;
-}
-
-String _titleCase(String value) => value.isEmpty ? value : '${value[0].toUpperCase()}${value.substring(1).toLowerCase()}';
 
 // ── App shell ────────────────────────────────────────────────────────────────
 
 class KarunyaTravelApp extends StatelessWidget {
   const KarunyaTravelApp({super.key});
+
   @override
   Widget build(BuildContext context) => MaterialApp(
         title: 'Karunya Camp Travel Desk',
         debugShowCheckedModeBanner: false,
         theme: ThemeData(
           useMaterial3: true,
-          colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff0d8178), brightness: Brightness.light),
+          colorScheme: ColorScheme.fromSeed(
+            seedColor: const Color(0xff0d8178),
+            brightness: Brightness.light,
+          ),
           scaffoldBackgroundColor: const Color(0xfff5f7f8),
-          cardTheme: CardThemeData(color: Colors.white, elevation: 0, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18))),
-          appBarTheme: const AppBarTheme(backgroundColor: Color(0xfff5f7f8), surfaceTintColor: Colors.transparent),
+          cardTheme: CardThemeData(
+            color: Colors.white,
+            elevation: 0,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          ),
+          appBarTheme: const AppBarTheme(
+            backgroundColor: Color(0xfff5f7f8),
+            surfaceTintColor: Colors.transparent,
+          ),
         ),
         home: const TravelHome(),
       );
@@ -219,22 +46,33 @@ class KarunyaTravelApp extends StatelessWidget {
 
 class TravelHome extends StatefulWidget {
   const TravelHome({super.key});
+
   @override
   State<TravelHome> createState() => _TravelHomeState();
 }
 
 class _TravelHomeState extends State<TravelHome> {
+  final AppStorage _storage = AppStorage();
+
   int _tab = 0;
   List<CampVisit> _visits = [];
   Map<String, bool> _booked = {};
   Map<String, String> _dateOverrides = {};
   bool _loading = true;
   bool _pendingOnly = false;
-  final _prefsKey = 'karunya.travel.v1';
+  String _doctorFilter = 'All';
+  String? _loadError;
+  String? _rawCorruptBackup;
+  bool _usedDemoData = false;
 
   List<TicketLeg> get _legs => buildTicketLegs(_visits);
   int get _pendingCount => _legs.where((t) => !(_booked[t.id] ?? false)).length;
   int get _bookedCount => _legs.length - _pendingCount;
+
+  List<String> get _doctorNames {
+    final names = _visits.map((v) => v.doctor).toSet().toList()..sort();
+    return names;
+  }
 
   @override
   void initState() {
@@ -243,33 +81,45 @@ class _TravelHomeState extends State<TravelHome> {
   }
 
   Future<void> _load() async {
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_prefsKey);
-    if (raw == null) {
-      _visits = decemberDemo();
-    } else {
-      try {
-        final data = jsonDecode(raw) as Map<String, dynamic>;
-        _visits = (data['visits'] as List).map((e) => CampVisit.fromJson(Map<String, dynamic>.from(e))).toList();
-        _booked = Map<String, bool>.from(data['booked'] as Map? ?? {});
-        _dateOverrides = Map<String, String>.from(data['dates'] as Map? ?? {});
-      } catch (_) {
-        _visits = decemberDemo();
+    final result = await _storage.load();
+    if (!mounted) return;
+    setState(() {
+      _visits = [...result.state.visits]..sort(_compareVisits);
+      _booked = {...result.state.booked};
+      _dateOverrides = {...result.state.dateOverrides};
+      _loading = false;
+      _usedDemoData = result.status == LoadStatus.fresh;
+      if (result.status == LoadStatus.corrupt) {
+        _loadError = result.error;
+        _rawCorruptBackup = result.rawBackup;
       }
-    }
-    if (mounted) setState(() => _loading = false);
+    });
   }
+
+  AppState get _state => AppState(
+        visits: _visits,
+        booked: _booked,
+        dateOverrides: _dateOverrides,
+      );
 
   Future<void> _save() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_prefsKey, jsonEncode({
-      'visits': _visits.map((v) => v.toJson()).toList(),
-      'booked': _booked,
-      'dates': _dateOverrides,
-    }));
+    await _storage.save(_state);
   }
 
-  DateTime _dateFor(TicketLeg leg) => DateTime.tryParse(_dateOverrides[leg.id] ?? '') ?? leg.suggestedDate;
+  int _compareVisits(CampVisit a, CampVisit b) {
+    final byDate = a.date.compareTo(b.date);
+    if (byDate != 0) return byDate;
+    final byCity = a.city.label.compareTo(b.city.label);
+    if (byCity != 0) return byCity;
+    return a.doctor.compareTo(b.doctor);
+  }
+
+  DateTime _dateFor(TicketLeg leg) {
+    final raw = _dateOverrides[leg.id];
+    if (raw == null) return leg.suggestedDate;
+    final parsed = DateTime.tryParse(raw);
+    return parsed != null ? dateOnly(parsed) : leg.suggestedDate;
+  }
 
   Future<void> _setBooked(TicketLeg leg, bool value) async {
     setState(() => _booked[leg.id] = value);
@@ -277,75 +127,125 @@ class _TravelHomeState extends State<TravelHome> {
   }
 
   Future<void> _changeDate(TicketLeg leg) async {
-    final date = await showDatePicker(
+    final picked = await showDatePicker(
       context: context,
       initialDate: _dateFor(leg),
       firstDate: DateTime(2024),
       lastDate: DateTime(2035),
       helpText: 'Set train travel date',
     );
-    if (date == null) return;
-    setState(() => _dateOverrides[leg.id] = date.toIso8601String());
+    if (picked == null) return;
+    setState(() => _dateOverrides[leg.id] = dateKey(dateOnly(picked)));
     await _save();
   }
 
   Future<void> _editVisit({int? index, CampVisit? initial}) async {
     final doctorController = TextEditingController(text: initial?.doctor ?? '');
-    var selectedDate = initial?.date ?? DateTime.now();
+    var selectedDate = initial?.date ?? dateOnly(DateTime.now());
     var selectedCity = initial?.city ?? CampCity.thrissur;
+
     final result = await showDialog<CampVisit>(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(builder: (context, refreshDialog) => AlertDialog(
-        title: Text(initial == null ? 'Add a camp visit' : 'Edit camp visit'),
-        content: SizedBox(
-          width: 420,
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            TextField(
-              controller: doctorController,
-              textCapitalization: TextCapitalization.words,
-              decoration: const InputDecoration(labelText: 'Doctor name', prefixText: 'Dr. '),
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, refreshDialog) => AlertDialog(
+          title: Text(initial == null ? 'Add a camp visit' : 'Edit camp visit'),
+          content: SizedBox(
+            width: 420,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: doctorController,
+                  textCapitalization: TextCapitalization.words,
+                  decoration: const InputDecoration(
+                    labelText: 'Doctor name',
+                    prefixText: 'Dr. ',
+                  ),
+                ),
+                const SizedBox(height: 14),
+                DropdownButtonFormField<CampCity>(
+                  value: selectedCity,
+                  decoration: const InputDecoration(labelText: 'Camp location'),
+                  items: CampCity.values
+                      .map((city) => DropdownMenuItem(
+                            value: city,
+                            child: Text('${city.label} (${city.station})'),
+                          ))
+                      .toList(),
+                  onChanged: (city) {
+                    if (city != null) refreshDialog(() => selectedCity = city);
+                  },
+                ),
+                const SizedBox(height: 14),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final date = await showDatePicker(
+                      context: dialogContext,
+                      initialDate: selectedDate,
+                      firstDate: DateTime(2024),
+                      lastDate: DateTime(2035),
+                    );
+                    if (date != null) {
+                      refreshDialog(() => selectedDate = dateOnly(date));
+                    }
+                  },
+                  icon: const Icon(Icons.calendar_month_outlined),
+                  label: Text(DateFormat('EEE, d MMM yyyy').format(selectedDate)),
+                ),
+              ],
             ),
-            const SizedBox(height: 14),
-            DropdownButtonFormField<CampCity>(
-              value: selectedCity,
-              decoration: const InputDecoration(labelText: 'Camp location'),
-              items: CampCity.values.map((city) => DropdownMenuItem(value: city, child: Text(city.label))).toList(),
-              onChanged: (city) { if (city != null) refreshDialog(() => selectedCity = city); },
-            ),
-            const SizedBox(height: 14),
-            OutlinedButton.icon(
-              onPressed: () async {
-                final date = await showDatePicker(context: dialogContext, initialDate: selectedDate, firstDate: DateTime(2024), lastDate: DateTime(2035));
-                if (date != null) refreshDialog(() => selectedDate = date);
-              },
-              icon: const Icon(Icons.calendar_month_outlined),
-              label: Text(DateFormat('EEE, d MMM yyyy').format(selectedDate)),
-            ),
-          ]),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
-          FilledButton(
-            onPressed: () {
-              final doctor = doctorController.text.trim().replaceFirst(RegExp(r'^(Dr\.?\s*)', caseSensitive: false), '');
-              if (doctor.isEmpty) return;
-              Navigator.pop(dialogContext, CampVisit(doctor: doctor, date: selectedDate, city: selectedCity));
-            },
-            child: const Text('Save visit'),
           ),
-        ],
-      )),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final doctor = normalizeDoctorName(doctorController.text);
+                if (doctor.isEmpty) return;
+                Navigator.pop(
+                  dialogContext,
+                  CampVisit(doctor: doctor, date: dateOnly(selectedDate), city: selectedCity),
+                );
+              },
+              child: const Text('Save visit'),
+            ),
+          ],
+        ),
+      ),
     );
+
+    doctorController.dispose();
     if (result == null || !mounted) return;
+
     setState(() {
-      if (index == null) {
-        _visits.add(result);
-      } else {
-        _visits[index] = result;
+      final next = [..._visits];
+      if (index != null && index >= 0 && index < next.length) {
+        next.removeAt(index);
       }
-      _visits.sort((a, b) => a.date.compareTo(b.date));
+      // If an identical visit already exists, replace it with the new one.
+      next.removeWhere((v) =>
+          v.doctor == result.doctor &&
+          v.dateKey == result.dateKey &&
+          v.city == result.city);
+      next.add(result);
+      _visits = next..sort(_compareVisits);
+      _reconcileAfterVisitChange();
+      _usedDemoData = false;
     });
     await _save();
+  }
+
+  void _reconcileAfterVisitChange() {
+    final nextLegs = buildTicketLegs(_visits);
+    final result = reconcileState(
+      newLegs: nextLegs,
+      previousBooked: _booked,
+      previousDateOverrides: _dateOverrides,
+    );
+    _booked = result.booked;
+    _dateOverrides = result.dateOverrides;
   }
 
   Future<void> _deleteVisit(CampVisit visit) async {
@@ -353,46 +253,74 @@ class _TravelHomeState extends State<TravelHome> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Remove visit?'),
-        content: Text('Remove Dr. ${visit.doctor} from the ${visit.city.label} camp on ${DateFormat('d MMM yyyy').format(visit.date)}? Tickets will be recalculated.'),
+        content: Text(
+          'Remove ${doctorDisplay(visit.doctor)} from the ${visit.city.label} camp on ${DateFormat('d MMM yyyy').format(visit.date)}? Tickets will be recalculated and related booking marks may be removed if the ticket no longer exists.',
+        ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Keep visit')),
-          FilledButton.tonal(onPressed: () => Navigator.pop(context, true), child: const Text('Remove')),
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Keep visit'),
+          ),
+          FilledButton.tonal(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Remove'),
+          ),
         ],
       ),
     );
     if (remove != true) return;
-    setState(() => _visits.remove(visit));
+    setState(() {
+      _visits.remove(visit);
+      _reconcileAfterVisitChange();
+      _usedDemoData = false;
+    });
     await _save();
   }
 
   Future<void> _importPlan() async {
     final controller = TextEditingController();
-    final imported = await showDialog<List<CampVisit>>(
+    final parsed = await showDialog<PlanParseResult>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Import monthly tour plan'),
         content: SizedBox(
-          width: 520,
-          child: TextField(
-            controller: controller,
-            maxLines: 12,
-            autofocus: true,
-            decoration: const InputDecoration(
-              hintText: 'Paste the tour plan here…',
-              border: OutlineInputBorder(),
-              alignLabelWithHint: true,
-            ),
+          width: 560,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Paste the monthly visit text. You will review parsed visits before applying.',
+                style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade700),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: controller,
+                maxLines: 12,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  hintText: 'Paste the tour plan here…',
+                  border: OutlineInputBorder(),
+                  alignLabelWithHint: true,
+                ),
+              ),
+            ],
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
           FilledButton.icon(
             onPressed: () {
               try {
-                final visits = parseTourPlan(controller.text);
-                Navigator.pop(context, visits);
+                final result = parseTourPlanDetailed(controller.text);
+                Navigator.pop(context, result);
               } on FormatException catch (e) {
-                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(e.message)),
+                );
               }
             },
             icon: const Icon(Icons.fact_check_outlined),
@@ -401,299 +329,1068 @@ class _TravelHomeState extends State<TravelHome> {
         ],
       ),
     );
-    if (imported == null || !mounted) return;
+    controller.dispose();
+    if (parsed == null || !mounted) return;
+
     final accepted = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('Review ${imported.length} doctor visits'),
+        title: Text('Review ${parsed.visits.length} doctor visits'),
         content: SizedBox(
-          width: 480,
-          height: 360,
-          child: ListView.separated(
-            itemCount: imported.length,
-            separatorBuilder: (_, __) => const Divider(height: 1),
-            itemBuilder: (context, i) {
-              final v = imported[i];
-              return ListTile(
-                dense: true,
-                title: Text('Dr. ${v.doctor} · ${v.city.label}'),
-                subtitle: Text(DateFormat('EEE, d MMM yyyy').format(v.date)),
-              );
-            },
+          width: 520,
+          height: 420,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (parsed.monthLabel != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    parsed.monthLabel!,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+              if (parsed.warnings.isNotEmpty)
+                Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xfffff5e5),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xfff2d8a7)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Warnings (${parsed.warnings.length})',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xff8a4b00),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      for (final w in parsed.warnings.take(6))
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text(
+                            '• $w',
+                            style: const TextStyle(fontSize: 11, color: Color(0xff7a4a12)),
+                          ),
+                        ),
+                      if (parsed.warnings.length > 6)
+                        Text(
+                          '• …and ${parsed.warnings.length - 6} more.',
+                          style: const TextStyle(fontSize: 11, color: Color(0xff7a4a12)),
+                        ),
+                    ],
+                  ),
+                ),
+              Expanded(
+                child: ListView.separated(
+                  itemCount: parsed.visits.length,
+                  separatorBuilder: (_, __) => const Divider(height: 1),
+                  itemBuilder: (context, i) {
+                    final v = parsed.visits[i];
+                    return ListTile(
+                      dense: true,
+                      title: Text('${doctorDisplay(v.doctor)} · ${v.city.label}'),
+                      subtitle: Text(DateFormat('EEE, d MMM yyyy').format(v.date)),
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Applying this plan will replace the current visit list. Booking marks and date overrides for tickets that still exist will be kept; others will be removed.',
+                style: TextStyle(fontSize: 11, color: Colors.blueGrey.shade700),
+              ),
+            ],
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Go back')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Use this plan')),
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Go back'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Use this plan'),
+          ),
         ],
       ),
     );
-    if (accepted == true) {
+
+    if (accepted != true || !mounted) return;
+
+    final previousLegs = buildTicketLegs(_visits);
+    final nextLegs = buildTicketLegs(parsed.visits);
+    final reconciled = reconcileState(
+      newLegs: nextLegs,
+      previousBooked: _booked,
+      previousDateOverrides: _dateOverrides,
+    );
+
+    setState(() {
+      _visits = [...parsed.visits]..sort(_compareVisits);
+      _booked = reconciled.booked;
+      _dateOverrides = reconciled.dateOverrides;
+      _usedDemoData = false;
+      _tab = 0;
+      _doctorFilter = 'All';
+    });
+    await _save();
+
+    if (!mounted) return;
+    final kept = reconciled.keptBooked;
+    final dropped = reconciled.droppedBooked;
+    final msg = dropped > 0
+        ? 'Plan imported. Kept $kept booked ticket${kept == 1 ? '' : 's'}; removed $dropped that no longer match.'
+        : 'Plan imported. Kept $kept booked ticket${kept == 1 ? '' : 's'}.';
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  Future<void> _copyPendingTickets() async {
+    final pending = _legs.where((t) => !(_booked[t.id] ?? false)).toList();
+    final buffer = StringBuffer();
+    final monthLabel = _visits.isEmpty
+        ? 'No plan loaded'
+        : DateFormat('MMMM yyyy').format(_visits.first.date);
+    buffer.writeln('Karunya Camp Travel — Pending tickets');
+    buffer.writeln(monthLabel);
+    buffer.writeln('Generated: ${DateFormat('d MMM yyyy, h:mm a').format(DateTime.now())}');
+    buffer.writeln('Pending: ${pending.length} / ${_legs.length}');
+    buffer.writeln('');
+
+    if (pending.isEmpty) {
+      buffer.writeln('All tickets are booked.');
+    } else {
+      String? lastDoctor;
+      for (final leg in pending) {
+        if (leg.doctor != lastDoctor) {
+          if (lastDoctor != null) buffer.writeln('');
+          buffer.writeln('${doctorDisplay(leg.doctor)}');
+          lastDoctor = leg.doctor;
+        }
+        final travelDate = DateFormat('EEE, d MMM yyyy').format(_dateFor(leg));
+        final campDate = DateFormat('d MMM').format(leg.campDate);
+        buffer.writeln(
+          '- ${leg.from} -> ${leg.to}  |  $travelDate  |  ${leg.kind}  |  camp: ${leg.campCity.label} $campDate',
+        );
+      }
+    }
+
+    await Clipboard.setData(ClipboardData(text: buffer.toString().trimRight()));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          pending.isEmpty
+              ? 'Copied summary (no pending tickets).'
+              : 'Copied ${pending.length} pending ticket${pending.length == 1 ? '' : 's'} to clipboard.',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _copyBackupJson() async {
+    final json = _storage.exportJson(_state);
+    await Clipboard.setData(ClipboardData(text: json));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Backup JSON copied to clipboard.')),
+    );
+  }
+
+  Future<void> _restoreBackupJson() async {
+    final controller = TextEditingController();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Restore backup JSON'),
+        content: SizedBox(
+          width: 560,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Paste a previously exported backup JSON. This will replace the current plan and booking state.',
+                style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade700),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: controller,
+                maxLines: 12,
+                decoration: const InputDecoration(
+                  hintText: '{ "schemaVersion": 2, ... }',
+                  border: OutlineInputBorder(),
+                  alignLabelWithHint: true,
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Restore'),
+          ),
+        ],
+      ),
+    );
+    final text = controller.text;
+    controller.dispose();
+    if (confirmed != true || !mounted) return;
+
+    try {
+      final restored = _storage.importJson(text);
       setState(() {
-        _visits = imported;
-        _booked = {};
-        _dateOverrides = {};
+        _visits = [...restored.visits]..sort(_compareVisits);
+        _booked = {...restored.booked};
+        _dateOverrides = {...restored.dateOverrides};
+        _usedDemoData = false;
+        _loadError = null;
+        _rawCorruptBackup = null;
+        _doctorFilter = 'All';
         _tab = 0;
       });
       await _save();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Backup restored (${_visits.length} visits).')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not restore backup: $e')),
+      );
     }
+  }
+
+  Future<void> _resetToDemo() async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Reset to demo data?'),
+        content: const Text(
+          'This replaces the current plan, booking marks, and date overrides with the built-in December 2026 demo plan. Consider copying a backup first.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          FilledButton.tonal(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Reset to demo'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+    final demo = demoDecemberVisits();
+    setState(() {
+      _visits = [...demo]..sort(_compareVisits);
+      _booked = {};
+      _dateOverrides = {};
+      _usedDemoData = true;
+      _loadError = null;
+      _rawCorruptBackup = null;
+      _doctorFilter = 'All';
+      _tab = 0;
+    });
+    await _save();
+  }
+
+  Future<void> _startEmpty() async {
+    setState(() {
+      _visits = [];
+      _booked = {};
+      _dateOverrides = {};
+      _usedDemoData = false;
+      _loadError = null;
+      _rawCorruptBackup = null;
+      _doctorFilter = 'All';
+      _tab = 0;
+    });
+    await _save();
+  }
+
+  Future<void> _copyRawCorruptBackup() async {
+    final raw = _rawCorruptBackup;
+    if (raw == null) return;
+    await Clipboard.setData(ClipboardData(text: raw));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Raw saved data copied to clipboard.')),
+    );
+  }
+
+  void _showActionsSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.copy_all_outlined),
+              title: const Text('Copy pending tickets'),
+              subtitle: const Text('WhatsApp-friendly pending ticket summary'),
+              onTap: () {
+                Navigator.pop(context);
+                _copyPendingTickets();
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.download_outlined),
+              title: const Text('Copy backup JSON'),
+              subtitle: const Text('Export the full plan and booking state'),
+              onTap: () {
+                Navigator.pop(context);
+                _copyBackupJson();
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.restore_outlined),
+              title: const Text('Restore backup JSON'),
+              subtitle: const Text('Replace current data from a backup'),
+              onTap: () {
+                Navigator.pop(context);
+                _restoreBackupJson();
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.restart_alt),
+              title: const Text('Reset to demo data'),
+              subtitle: const Text('Load the built-in December 2026 sample plan'),
+              onTap: () {
+                Navigator.pop(context);
+                _resetToDemo();
+              },
+            ),
+            if (_rawCorruptBackup != null)
+              ListTile(
+                leading: const Icon(Icons.warning_amber_rounded, color: Color(0xffb45d14)),
+                title: const Text('Copy raw corrupted data'),
+                subtitle: const Text('For manual recovery'),
+                onTap: () {
+                  Navigator.pop(context);
+                  _copyRawCorruptBackup();
+                },
+              ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    if (_loading) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
     final title = ['Overview', 'Ticket checklist', 'Tour plan'][_tab];
     return Scaffold(
       appBar: AppBar(
-        title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(title, style: const TextStyle(fontWeight: FontWeight.w800)),
-          const Text('KARUNYA HRUDAYALAYA  ·  SWIZTON MEDCARE', style: TextStyle(fontSize: 9, letterSpacing: 1.1, fontWeight: FontWeight.w600, color: Color(0xff647381))),
-        ]),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(title, style: const TextStyle(fontWeight: FontWeight.w800)),
+            const Text(
+              'KARUNYA HRUDAYALAYA  ·  SWIZTON MEDCARE',
+              style: TextStyle(
+                fontSize: 9,
+                letterSpacing: 1.1,
+                fontWeight: FontWeight.w600,
+                color: Color(0xff647381),
+              ),
+            ),
+          ],
+        ),
         actions: [
-          IconButton(tooltip: 'Import tour plan', onPressed: _importPlan, icon: const Icon(Icons.file_upload_outlined)),
-          const SizedBox(width: 6),
+          IconButton(
+            tooltip: 'Copy pending tickets',
+            onPressed: _copyPendingTickets,
+            icon: const Icon(Icons.copy_all_outlined),
+          ),
+          IconButton(
+            tooltip: 'Import tour plan',
+            onPressed: _importPlan,
+            icon: const Icon(Icons.file_upload_outlined),
+          ),
+          IconButton(
+            tooltip: 'More actions',
+            onPressed: _showActionsSheet,
+            icon: const Icon(Icons.more_vert),
+          ),
+          const SizedBox(width: 4),
         ],
       ),
-      body: SafeArea(child: IndexedStack(index: _tab, children: [_overview(), _tickets(), _plan()])),
+      body: SafeArea(
+        child: IndexedStack(
+          index: _tab,
+          children: [_overview(), _tickets(), _plan()],
+        ),
+      ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tab,
         onDestinationSelected: (i) => setState(() => _tab = i),
         destinations: const [
-          NavigationDestination(icon: Icon(Icons.dashboard_outlined), selectedIcon: Icon(Icons.dashboard), label: 'Overview'),
-          NavigationDestination(icon: Icon(Icons.train_outlined), selectedIcon: Icon(Icons.train), label: 'Tickets'),
-          NavigationDestination(icon: Icon(Icons.event_note_outlined), selectedIcon: Icon(Icons.event_note), label: 'Tour plan'),
+          NavigationDestination(
+            icon: Icon(Icons.dashboard_outlined),
+            selectedIcon: Icon(Icons.dashboard),
+            label: 'Overview',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.train_outlined),
+            selectedIcon: Icon(Icons.train),
+            label: 'Tickets',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.event_note_outlined),
+            selectedIcon: Icon(Icons.event_note),
+            label: 'Tour plan',
+          ),
         ],
       ),
     );
   }
 
   Widget _overview() {
-    final upcoming = _legs.where((t) => !(_booked[t.id] ?? false)).take(4).toList();
-    final monthLabel = _visits.isEmpty ? 'No plan imported' : DateFormat('MMMM yyyy').format(_visits.first.date);
-    return ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
-      Container(
-        padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(22),
-          gradient: const LinearGradient(colors: [Color(0xff0c625d), Color(0xff15988a)], begin: Alignment.topLeft, end: Alignment.bottomRight),
-        ),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('MONTHLY TRAVEL PLAN', style: TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 1.2)),
-          const SizedBox(height: 8),
-          Text(monthLabel, style: const TextStyle(color: Colors.white, fontSize: 25, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 16),
-          Row(children: [
-            _heroMetric('${_visits.length}', 'camp visits'),
-            const SizedBox(width: 24),
-            _heroMetric('${_legs.length}', 'train tickets'),
-          ]),
-          const SizedBox(height: 18),
-          OutlinedButton.icon(
-            style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white54)),
-            onPressed: _importPlan,
-            icon: const Icon(Icons.add),
-            label: const Text('Import / replace plan'),
+    final upcoming = _legs.where((t) => !(_booked[t.id] ?? false)).take(5).toList();
+    final monthLabel = _visits.isEmpty
+        ? 'No plan loaded'
+        : DateFormat('MMMM yyyy').format(_visits.first.date);
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+      children: [
+        if (_loadError != null) _corruptDataBanner(),
+        if (_usedDemoData) _demoBanner(),
+        Container(
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(22),
+            gradient: const LinearGradient(
+              colors: [Color(0xff0c625d), Color(0xff15988a)],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
           ),
-        ]),
-      ),
-      const SizedBox(height: 16),
-      Row(children: [
-        Expanded(child: _statCard('Pending', '$_pendingCount', Icons.pending_actions, const Color(0xffb45d14))),
-        const SizedBox(width: 12),
-        Expanded(child: _statCard('Booked', '$_bookedCount', Icons.task_alt, const Color(0xff0c8178))),
-      ]),
-      const SizedBox(height: 22),
-      Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-        const Text('Needs attention', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-        TextButton(onPressed: () => setState(() => _tab = 1), child: const Text('All tickets')),
-      ]),
-      if (upcoming.isEmpty)
-        const _EmptyState(icon: Icons.celebration_outlined, title: 'All tickets booked', subtitle: 'Nothing is waiting for a booking right now.')
-      else
-        ...upcoming.map((leg) => _ticketCard(leg, compact: true)),
-      const SizedBox(height: 12),
-      Card(child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Icon(Icons.notifications_active_outlined, color: Color(0xff0d8178)),
-          const SizedBox(width: 12),
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('Daily reminders', style: TextStyle(fontWeight: FontWeight.w700)),
-            const SizedBox(height: 4),
-            Text('Pending tickets will stay visible here. Device notifications and shared manager sync are the next integration step.', style: TextStyle(color: Colors.blueGrey.shade700, height: 1.35, fontSize: 12)),
-          ])),
-        ]),
-      )),
-    ]);
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'MONTHLY TRAVEL PLAN',
+                style: TextStyle(
+                  color: Colors.white70,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 1.2,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                monthLabel,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 25,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  _heroMetric('${_visits.length}', 'camp visits'),
+                  const SizedBox(width: 24),
+                  _heroMetric('${_legs.length}', 'train tickets'),
+                ],
+              ),
+              const SizedBox(height: 18),
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: [
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      side: const BorderSide(color: Colors.white54),
+                    ),
+                    onPressed: _importPlan,
+                    icon: const Icon(Icons.add),
+                    label: const Text('Import / replace plan'),
+                  ),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      side: const BorderSide(color: Colors.white54),
+                    ),
+                    onPressed: _copyPendingTickets,
+                    icon: const Icon(Icons.copy_all_outlined),
+                    label: const Text('Copy pending'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        Row(
+          children: [
+            Expanded(
+              child: _statCard(
+                'Pending',
+                '$_pendingCount',
+                Icons.pending_actions,
+                const Color(0xffb45d14),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: _statCard(
+                'Booked',
+                '$_bookedCount',
+                Icons.task_alt,
+                const Color(0xff0c8178),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 22),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            const Text(
+              'Needs attention',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+            ),
+            TextButton(
+              onPressed: () => setState(() {
+                _tab = 1;
+                _pendingOnly = true;
+              }),
+              child: const Text('All pending'),
+            ),
+          ],
+        ),
+        if (upcoming.isEmpty)
+          const _EmptyState(
+            icon: Icons.celebration_outlined,
+            title: 'All tickets booked',
+            subtitle: 'Nothing is waiting for a booking right now.',
+          )
+        else
+          ...upcoming.map((leg) => _ticketCard(leg, compact: true)),
+        const SizedBox(height: 12),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(Icons.info_outline, color: Color(0xff0d8178)),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Prototype safety note', style: TextStyle(fontWeight: FontWeight.w700)),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Data is stored on this device only. Booking status is reconciled when the plan changes, but always confirm suggested travel dates against the actual train timetable before booking. For production use, connect Firebase sync, auth, backups, and notifications.',
+                        style: TextStyle(color: Colors.blueGrey.shade700, height: 1.35, fontSize: 12),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
   }
 
-  Widget _heroMetric(String value, String label) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(value, style: const TextStyle(fontSize: 22, color: Colors.white, fontWeight: FontWeight.w800)),
-        Text(label, style: const TextStyle(color: Colors.white70, fontSize: 12)),
-      ]);
+  Widget _demoBanner() {
+    return Card(
+      color: const Color(0xffeef8f7),
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Icon(Icons.auto_awesome, color: Color(0xff0d8178), size: 20),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Sample demo data loaded', style: TextStyle(fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 2),
+                  Text(
+                    'This is the built-in December 2026 sample plan. Import a real tour plan when ready.',
+                    style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade700),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
-  Widget _statCard(String label, String value, IconData icon, Color color) => Card(child: Padding(
-        padding: const EdgeInsets.all(15),
-        child: Row(children: [
-          CircleAvatar(backgroundColor: color.withValues(alpha: .12), foregroundColor: color, child: Icon(icon, size: 20)),
-          const SizedBox(width: 10),
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(label, style: TextStyle(color: Colors.blueGrey.shade600, fontSize: 12)),
-            Text(value, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 21)),
-          ])),
-        ]),
-      ));
+  Widget _corruptDataBanner() {
+    return Card(
+      color: const Color(0xfffff3f0),
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Row(
+              children: [
+                Icon(Icons.warning_amber_rounded, color: Color(0xffb42318)),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Saved data could not be read',
+                    style: TextStyle(fontWeight: FontWeight.w800, color: Color(0xff8a1c13)),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Your previous saved data was not loaded automatically, so nothing was overwritten. You can copy the raw data for recovery, restore a backup, or start fresh.',
+              style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade800, height: 1.35),
+            ),
+            if (_loadError != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                _loadError!,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 10, color: Color(0xff7a4a12)),
+              ),
+            ],
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: _rawCorruptBackup == null ? null : _copyRawCorruptBackup,
+                  icon: const Icon(Icons.copy_outlined, size: 16),
+                  label: const Text('Copy raw data'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _restoreBackupJson,
+                  icon: const Icon(Icons.restore_outlined, size: 16),
+                  label: const Text('Restore backup'),
+                ),
+                FilledButton.tonalIcon(
+                  onPressed: _resetToDemo,
+                  icon: const Icon(Icons.restart_alt, size: 16),
+                  label: const Text('Load demo'),
+                ),
+                TextButton(
+                  onPressed: _startEmpty,
+                  child: const Text('Start empty'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _heroMetric(String value, String label) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            value,
+            style: const TextStyle(fontSize: 22, color: Colors.white, fontWeight: FontWeight.w800),
+          ),
+          Text(label, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+        ],
+      );
+
+  Widget _statCard(String label, String value, IconData icon, Color color) => Card(
+        child: Padding(
+          padding: const EdgeInsets.all(15),
+          child: Row(
+            children: [
+              CircleAvatar(
+                backgroundColor: color.withValues(alpha: .12),
+                foregroundColor: color,
+                child: Icon(icon, size: 20),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(label, style: TextStyle(color: Colors.blueGrey.shade600, fontSize: 12)),
+                    Text(value, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 21)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
 
   Widget _tickets() {
-    final shown = _legs.where((leg) => !_pendingOnly || !(_booked[leg.id] ?? false)).toList();
-    return Column(children: [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
-        child: Row(children: [
-          Expanded(child: Text('${shown.length} journey${shown.length == 1 ? '' : 's'} · ${_pendingCount} pending', style: TextStyle(color: Colors.blueGrey.shade700, fontWeight: FontWeight.w600))),
-          FilterChip(
-            label: const Text('Pending only'),
-            selected: _pendingOnly,
-            onSelected: (v) => setState(() => _pendingOnly = v),
+    final doctors = _doctorNames;
+    final filtered = _legs.where((leg) {
+      if (_pendingOnly && (_booked[leg.id] ?? false)) return false;
+      if (_doctorFilter != 'All' && leg.doctor != _doctorFilter) return false;
+      return true;
+    }).toList();
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
+          child: Column(
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '${filtered.length} journey${filtered.length == 1 ? '' : 's'} · $_pendingCount pending total',
+                      style: TextStyle(color: Colors.blueGrey.shade700, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Copy pending tickets',
+                    onPressed: _copyPendingTickets,
+                    icon: const Icon(Icons.copy_all_outlined, size: 20),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Expanded(
+                    child: DropdownButtonFormField<String>(
+                      value: doctors.contains(_doctorFilter) ? _doctorFilter : 'All',
+                      isDense: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Doctor',
+                        border: OutlineInputBorder(),
+                        contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                      ),
+                      items: [
+                        const DropdownMenuItem(value: 'All', child: Text('All doctors')),
+                        ...doctors.map((d) => DropdownMenuItem(value: d, child: Text(doctorDisplay(d)))),
+                      ],
+                      onChanged: (value) => setState(() => _doctorFilter = value ?? 'All'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  FilterChip(
+                    label: const Text('Pending only'),
+                    selected: _pendingOnly,
+                    onSelected: (v) => setState(() => _pendingOnly = v),
+                  ),
+                ],
+              ),
+            ],
           ),
-        ]),
-      ),
-      Expanded(
-        child: shown.isEmpty
-            ? const _EmptyState(icon: Icons.train_outlined, title: 'No tickets in this view', subtitle: 'Import a tour plan or switch off Pending only.')
-            : ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 20), children: [
-                for (final leg in shown) _ticketCard(leg),
-              ]),
-      ),
-    ]);
+        ),
+        Expanded(
+          child: filtered.isEmpty
+              ? const _EmptyState(
+                  icon: Icons.train_outlined,
+                  title: 'No tickets in this view',
+                  subtitle: 'Import a tour plan or change the filters.',
+                )
+              : ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+                  children: [
+                    for (final leg in filtered) _ticketCard(leg),
+                  ],
+                ),
+        ),
+      ],
+    );
   }
 
   Widget _ticketCard(TicketLeg leg, {bool compact = false}) {
     final booked = _booked[leg.id] ?? false;
     final travelDate = _dateFor(leg);
+    final isOverridden = dateKey(travelDate) != dateKey(leg.suggestedDate);
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            Expanded(child: Text('Dr. ${leg.doctor}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15))),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              decoration: BoxDecoration(color: booked ? const Color(0xffe3f4ed) : const Color(0xfffff0dc), borderRadius: BorderRadius.circular(30)),
-              child: Text(booked ? 'BOOKED' : 'PENDING', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: booked ? const Color(0xff16704e) : const Color(0xffa3510b))),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    doctorDisplay(leg.doctor),
+                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: booked ? const Color(0xffe3f4ed) : const Color(0xfffff0dc),
+                    borderRadius: BorderRadius.circular(30),
+                  ),
+                  child: Text(
+                    booked ? 'BOOKED' : 'PENDING',
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w800,
+                      color: booked ? const Color(0xff16704e) : const Color(0xffa3510b),
+                    ),
+                  ),
+                ),
+              ],
             ),
-          ]),
-          const SizedBox(height: 10),
-          Row(children: [
-            _stationPill(leg.from),
-            const Padding(padding: EdgeInsets.symmetric(horizontal: 9), child: Icon(Icons.arrow_forward, size: 17, color: Color(0xff647381))),
-            _stationPill(leg.to),
-            const Spacer(),
-            Text(leg.kind, style: TextStyle(fontSize: 10, color: Colors.blueGrey.shade600)),
-          ]),
-          const SizedBox(height: 9),
-          Row(children: [
-            const Icon(Icons.calendar_month_outlined, size: 16, color: Color(0xff61717c)),
-            const SizedBox(width: 5),
-            Text(DateFormat('EEE, d MMM yyyy').format(travelDate), style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
-            IconButton(
-              visualDensity: VisualDensity.compact,
-              tooltip: 'Edit train travel date',
-              onPressed: () => _changeDate(leg),
-              icon: const Icon(Icons.edit_calendar_outlined, size: 17),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                _stationPill(leg.from),
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 9),
+                  child: Icon(Icons.arrow_forward, size: 17, color: Color(0xff647381)),
+                ),
+                _stationPill(leg.to),
+                const Spacer(),
+                Text(
+                  leg.kind,
+                  style: TextStyle(fontSize: 10, color: Colors.blueGrey.shade600),
+                ),
+              ],
             ),
-            const Spacer(),
-            TextButton.icon(
-              onPressed: () => _setBooked(leg, !booked),
-              icon: Icon(booked ? Icons.undo : Icons.check_circle_outline, size: 17),
-              label: Text(booked ? 'Undo' : 'Mark booked'),
+            const SizedBox(height: 9),
+            Row(
+              children: [
+                const Icon(Icons.calendar_month_outlined, size: 16, color: Color(0xff61717c)),
+                const SizedBox(width: 5),
+                Flexible(
+                  child: Text(
+                    DateFormat('EEE, d MMM yyyy').format(travelDate),
+                    style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
+                  ),
+                ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  tooltip: 'Edit train travel date',
+                  onPressed: () => _changeDate(leg),
+                  icon: const Icon(Icons.edit_calendar_outlined, size: 17),
+                ),
+                const Spacer(),
+                TextButton.icon(
+                  onPressed: () => _setBooked(leg, !booked),
+                  icon: Icon(booked ? Icons.undo : Icons.check_circle_outline, size: 17),
+                  label: Text(booked ? 'Undo' : 'Mark booked'),
+                ),
+              ],
             ),
-          ]),
-          if (leg.kind == 'Between camps')
-            Text('Next camp: ${leg.campCity.label} · ${DateFormat('d MMM').format(leg.campDate)}', style: TextStyle(fontSize: 11, color: Colors.blueGrey.shade600)),
-          if (!compact && !booked)
-            Padding(
-              padding: const EdgeInsets.only(top: 5),
-              child: Text('Suggested date—confirm against the train timetable.', style: TextStyle(fontSize: 10, color: Colors.orange.shade900)),
-            ),
-        ]),
+            if (leg.kind == 'Between camps')
+              Text(
+                'Next camp: ${leg.campCity.label} · ${DateFormat('d MMM').format(leg.campDate)}',
+                style: TextStyle(fontSize: 11, color: Colors.blueGrey.shade600),
+              ),
+            if (isOverridden)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  'Travel date edited (suggested: ${DateFormat('d MMM').format(leg.suggestedDate)}).',
+                  style: const TextStyle(fontSize: 10, color: Color(0xff0d6f67)),
+                ),
+              )
+            else if (!compact && !booked)
+              Padding(
+                padding: const EdgeInsets.only(top: 5),
+                child: Text(
+                  'Suggested date — confirm against the train timetable before booking.',
+                  style: TextStyle(fontSize: 10, color: Colors.orange.shade900),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
 
   Widget _stationPill(String station) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(color: const Color(0xffedf4f5), borderRadius: BorderRadius.circular(9)),
-        child: Text(station, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, letterSpacing: .5)),
+        decoration: BoxDecoration(
+          color: const Color(0xffedf4f5),
+          borderRadius: BorderRadius.circular(9),
+        ),
+        child: Text(
+          station,
+          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, letterSpacing: .5),
+        ),
       );
 
   Widget _plan() {
-    final sorted = [..._visits]..sort((a, b) => a.date.compareTo(b.date));
+    final sorted = [..._visits]..sort(_compareVisits);
     final groups = <String, List<CampVisit>>{};
     for (final visit in sorted) {
-      final key = DateFormat('yyyy-MM-dd').format(visit.date);
+      final key = '${dateKey(visit.date)}|${visit.city.name}';
       groups.putIfAbsent(key, () => []).add(visit);
     }
-    return ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 24), children: [
-      Card(child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Row(children: [
-          const Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('Tour plan', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
-            SizedBox(height: 4),
-            Text('Imported visits, grouped by camp date.', style: TextStyle(fontSize: 12, color: Color(0xff60717c))),
-          ])),
-          IconButton(tooltip: 'Add visit', onPressed: () => _editVisit(), icon: const Icon(Icons.add_circle_outline)),
-          FilledButton.tonalIcon(onPressed: _importPlan, icon: const Icon(Icons.upload_file), label: const Text('Import')),
-        ]),
-      )),
-      const SizedBox(height: 10),
-      if (groups.isEmpty) const _EmptyState(icon: Icons.event_busy, title: 'No visits yet', subtitle: 'Import a monthly plan to get started.'),
-      ...groups.entries.map((entry) {
-        final day = DateTime.parse(entry.key);
-        return Card(
-          margin: const EdgeInsets.only(bottom: 10),
+
+    final doctorCount = _visits.map((v) => v.doctor).toSet().length;
+    final cityCount = _visits.map((v) => v.city).toSet().length;
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+      children: [
+        Card(
           child: Padding(
-            padding: const EdgeInsets.all(15),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Row(children: [
-                Container(
-                  width: 45,
-                  height: 48,
-                  decoration: BoxDecoration(color: const Color(0xffe6f3f1), borderRadius: BorderRadius.circular(12)),
-                  child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                    Text(DateFormat('d').format(day), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Color(0xff0d8178))),
-                    Text(DateFormat('MMM').format(day).toUpperCase(), style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w700, color: Color(0xff0d8178))),
-                  ]),
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Tour plan', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+                      const SizedBox(height: 4),
+                      Text(
+                        _visits.isEmpty
+                            ? 'Imported visits, grouped by camp date.'
+                            : '${_visits.length} visit${_visits.length == 1 ? '' : 's'} · $doctorCount doctor${doctorCount == 1 ? '' : 's'} · $cityCount ${cityCount == 1 ? 'city' : 'cities'}',
+                        style: const TextStyle(fontSize: 12, color: Color(0xff60717c)),
+                      ),
+                    ],
+                  ),
                 ),
-                const SizedBox(width: 12),
-                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(DateFormat('EEEE').format(day), style: const TextStyle(fontWeight: FontWeight.w700)),
-                  Text(entry.value.first.city.label, style: TextStyle(color: Colors.blueGrey.shade600, fontSize: 12)),
-                ])),
-                const Icon(Icons.location_on_outlined, color: Color(0xff0d8178)),
-              ]),
-              const Divider(height: 22),
-              Column(children: entry.value.map((v) {
-                final index = _visits.indexOf(v);
-                return ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
-                  leading: const CircleAvatar(radius: 16, child: Icon(Icons.person_outline, size: 17)),
-                  title: Text('Dr. ${v.doctor}', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                  subtitle: Text(v.city.label, style: const TextStyle(fontSize: 11)),
-                  trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                    IconButton(tooltip: 'Edit visit', visualDensity: VisualDensity.compact, onPressed: () => _editVisit(index: index, initial: v), icon: const Icon(Icons.edit_outlined, size: 18)),
-                    IconButton(tooltip: 'Delete visit', visualDensity: VisualDensity.compact, onPressed: () => _deleteVisit(v), icon: const Icon(Icons.delete_outline, size: 18)),
-                  ]),
-                );
-              }).toList()),
-            ]),
+                IconButton(
+                  tooltip: 'Add visit',
+                  onPressed: () => _editVisit(),
+                  icon: const Icon(Icons.add_circle_outline),
+                ),
+                FilledButton.tonalIcon(
+                  onPressed: _importPlan,
+                  icon: const Icon(Icons.upload_file),
+                  label: const Text('Import'),
+                ),
+              ],
+            ),
           ),
-        );
-      }),
-    ]);
+        ),
+        const SizedBox(height: 10),
+        if (groups.isEmpty)
+          const _EmptyState(
+            icon: Icons.event_busy,
+            title: 'No visits yet',
+            subtitle: 'Import a monthly plan or add visits manually to get started.',
+          ),
+        ...groups.entries.map((entry) {
+          final visits = entry.value;
+          final day = visits.first.date;
+          final city = visits.first.city;
+          return Card(
+            margin: const EdgeInsets.only(bottom: 10),
+            child: Padding(
+              padding: const EdgeInsets.all(15),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 45,
+                        height: 48,
+                        decoration: BoxDecoration(
+                          color: const Color(0xffe6f3f1),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text(
+                              DateFormat('d').format(day),
+                              style: const TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xff0d8178),
+                              ),
+                            ),
+                            Text(
+                              DateFormat('MMM').format(day).toUpperCase(),
+                              style: const TextStyle(
+                                fontSize: 9,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xff0d8178),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(DateFormat('EEEE').format(day), style: const TextStyle(fontWeight: FontWeight.w700)),
+                            Text(
+                              '${city.label} (${city.station})',
+                              style: TextStyle(color: Colors.blueGrey.shade600, fontSize: 12),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const Icon(Icons.location_on_outlined, color: Color(0xff0d8178)),
+                    ],
+                  ),
+                  const Divider(height: 22),
+                  Column(
+                    children: visits.map((v) {
+                      final index = _visits.indexOf(v);
+                      return ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        leading: const CircleAvatar(radius: 16, child: Icon(Icons.person_outline, size: 17)),
+                        title: Text(
+                          doctorDisplay(v.doctor),
+                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                        ),
+                        subtitle: Text(v.city.label, style: const TextStyle(fontSize: 11)),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              tooltip: 'Edit visit',
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () => _editVisit(index: index < 0 ? null : index, initial: v),
+                              icon: const Icon(Icons.edit_outlined, size: 18),
+                            ),
+                            IconButton(
+                              tooltip: 'Delete visit',
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () => _deleteVisit(v),
+                              icon: const Icon(Icons.delete_outline, size: 18),
+                            ),
+                          ],
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }),
+      ],
+    );
   }
 }
 
@@ -702,15 +1399,23 @@ class _EmptyState extends StatelessWidget {
   final IconData icon;
   final String title;
   final String subtitle;
+
   @override
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.all(28),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Icon(icon, size: 42, color: const Color(0xff91a2aa)),
-          const SizedBox(height: 12),
-          Text(title, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
-          const SizedBox(height: 5),
-          Text(subtitle, textAlign: TextAlign.center, style: TextStyle(color: Colors.blueGrey.shade600, fontSize: 12)),
-        ]),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 42, color: const Color(0xff91a2aa)),
+            const SizedBox(height: 12),
+            Text(title, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+            const SizedBox(height: 5),
+            Text(
+              subtitle,
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.blueGrey.shade600, fontSize: 12),
+            ),
+          ],
+        ),
       );
 }
