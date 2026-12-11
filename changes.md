@@ -230,3 +230,16 @@ This file tracks changes made on each commit/push/PR for this repository.
 
 #### Validation
 - Not run in this sandbox (Flutter/Dart unavailable). User should verify on device/emulator.
+
+### 2026-12-12 — Per-ticket reminder/notification editor
+
+**Status:** Committed and pushed to `origin/arena/f939e282-ticket-tracker`.
+
+#### Change
+- Added per-ticket reminder support (add/edit/remove) for pending tickets.
+- Tap a ticket card (or the alarm icon) to set a reminder date/time for that specific ticket.
+- Ticket reminders are stored locally on-device, scheduled as local notifications, cancelled when booked/removed, and rescheduled on app startup.
+- Ticket cards now show a reminder indicator when a reminder is set.
+
+#### Validation
+- Not run in this sandbox (Flutter/Dart unavailable). User should verify notification permission, scheduling, and reminder delivery on Android device/emulator.

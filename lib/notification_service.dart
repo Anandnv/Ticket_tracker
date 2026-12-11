@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -33,6 +35,35 @@ class ReminderSettings {
   }
 }
 
+class TicketReminder {
+  const TicketReminder({required this.enabled, required this.scheduledAt});
+
+  final bool enabled;
+  final DateTime scheduledAt;
+
+  TicketReminder copyWith({bool? enabled, DateTime? scheduledAt}) {
+    return TicketReminder(
+      enabled: enabled ?? this.enabled,
+      scheduledAt: scheduledAt ?? this.scheduledAt,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'enabled': enabled,
+        'scheduledAt': scheduledAt.toIso8601String(),
+      };
+
+  static TicketReminder? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final scheduledAt = DateTime.tryParse((raw['scheduledAt'] ?? '').toString());
+    if (scheduledAt == null) return null;
+    return TicketReminder(
+      enabled: raw['enabled'] == true,
+      scheduledAt: scheduledAt,
+    );
+  }
+}
+
 class NotificationService {
   NotificationService._();
   static final NotificationService instance = NotificationService._();
@@ -47,6 +78,7 @@ class NotificationService {
   static const String _kHour = 'reminder.hour';
   static const String _kMinute = 'reminder.minute';
   static const String _kPermissionRequested = 'permissions.requested.v1';
+  static const String _kTicketReminders = 'reminders.tickets.v1';
 
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
@@ -228,6 +260,132 @@ class NotificationService {
       await _plugin.cancel(_dailyReminderId);
     } catch (_) {
       // Ignore.
+    }
+  }
+
+  int _ticketNotificationId(String legId) {
+    var hash = 0;
+    for (final code in legId.codeUnits) {
+      hash = ((hash * 31) + code) & 0x7fffffff;
+    }
+    return 20000 + (hash % 30000);
+  }
+
+  Future<Map<String, TicketReminder>> loadTicketReminders() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_kTicketReminders);
+    if (raw == null || raw.isEmpty) return <String, TicketReminder>{};
+    try {
+      final map = <String, TicketReminder>{};
+      final dynamic json = jsonDecode(raw);
+      if (json is Map) {
+        for (final entry in json.entries) {
+          final reminder = TicketReminder.fromJson(entry.value);
+          if (reminder != null) {
+            map[entry.key.toString()] = reminder;
+          }
+        }
+      }
+      return map;
+    } catch (_) {
+      return <String, TicketReminder>{};
+    }
+  }
+
+  Future<void> saveTicketReminders(Map<String, TicketReminder> reminders) async {
+    final prefs = await SharedPreferences.getInstance();
+    final payload = <String, dynamic>{
+      for (final entry in reminders.entries) entry.key: entry.value.toJson(),
+    };
+    await prefs.setString(_kTicketReminders, _encodeJson(payload));
+  }
+
+  String _encodeJson(Object value) => const JsonEncoder().convert(value);
+
+  Future<void> scheduleTicketReminder({
+    required String legId,
+    required String doctorName,
+    required String route,
+    required DateTime travelDate,
+    required TicketReminder reminder,
+  }) async {
+    if (!_available) {
+      await initialize();
+    }
+    if (!_available) return;
+    final id = _ticketNotificationId(legId);
+    await _plugin.cancel(id);
+    if (!reminder.enabled) return;
+
+    final scheduled = tz.TZDateTime(
+      tz.local,
+      reminder.scheduledAt.year,
+      reminder.scheduledAt.month,
+      reminder.scheduledAt.day,
+      reminder.scheduledAt.hour,
+      reminder.scheduledAt.minute,
+    );
+    if (!scheduled.isAfter(tz.TZDateTime.now(tz.local))) {
+      // Don't schedule past reminders; keep the saved setting for user visibility.
+      return;
+    }
+
+    const details = NotificationDetails(
+      android: AndroidNotificationDetails(
+        _channelId,
+        _channelName,
+        channelDescription: _channelDescription,
+        importance: Importance.max,
+        priority: Priority.high,
+        icon: '@mipmap/ic_launcher',
+      ),
+    );
+
+    try {
+      await _plugin.zonedSchedule(
+        id,
+        'Ticket reminder: $doctorName',
+        '$route on ${travelDate.day}/${travelDate.month}/${travelDate.year} is still pending booking.',
+        scheduled,
+        details,
+        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        uiLocalNotificationDateInterpretation:
+            UILocalNotificationDateInterpretation.absoluteTime,
+      );
+    } catch (e) {
+      debugPrint('Failed to schedule ticket reminder: $e');
+    }
+  }
+
+  Future<void> cancelTicketReminder(String legId) async {
+    if (!_available) return;
+    try {
+      await _plugin.cancel(_ticketNotificationId(legId));
+    } catch (_) {
+      // Ignore.
+    }
+  }
+
+  Future<void> syncTicketReminders({
+    required List<Map<String, String>> pendingTickets,
+    required Map<String, TicketReminder> reminders,
+  }) async {
+    // Re-schedule enabled reminders for still-pending tickets.
+    for (final entry in reminders.entries) {
+      final ticket = pendingTickets.where((t) => t['legId'] == entry.key).toList();
+      if (ticket.isEmpty) {
+        await cancelTicketReminder(entry.key);
+        continue;
+      }
+      final t = ticket.first;
+      final travelDate = DateTime.tryParse(t['travelDate'] ?? '') ?? DateTime.now();
+      await scheduleTicketReminder(
+        legId: entry.key,
+        doctorName: t['doctor'] ?? 'Doctor',
+        route: t['route'] ?? 'Ticket',
+        travelDate: travelDate,
+        reminder: entry.value,
+      );
     }
   }
 

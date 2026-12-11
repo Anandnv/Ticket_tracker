@@ -96,6 +96,7 @@ class _TravelHomeState extends State<TravelHome> {
   // Reminder state
   ReminderSettings _reminderSettings = const ReminderSettings(enabled: false, hour: 9, minute: 0);
   bool _notificationPermissionGranted = false;
+  Map<String, TicketReminder> _ticketReminders = {};
 
   List<TicketLeg> get _legs => buildTicketLegs(_visits);
   int get _pendingCount => _legs.where((t) => !(_booked[t.id] ?? false)).length;
@@ -180,6 +181,7 @@ class _TravelHomeState extends State<TravelHome> {
     }
 
     await _refreshReminderSchedule();
+    await _refreshTicketReminders();
     if (mounted) setState(() {});
   }
 
@@ -213,6 +215,7 @@ class _TravelHomeState extends State<TravelHome> {
   Future<void> _save() async {
     await _storage.save(_state);
     await _refreshReminderSchedule();
+    await _refreshTicketReminders();
     if (_isSignedIn && !_applyingRemote) {
       await _pushRemote(showFeedback: false);
     }
@@ -478,10 +481,12 @@ class _TravelHomeState extends State<TravelHome> {
     try {
       final settings = await NotificationService.instance.loadSettings();
       final enabled = await NotificationService.instance.areNotificationsEnabled();
+      final ticketReminders = await NotificationService.instance.loadTicketReminders();
       if (!mounted) return;
       setState(() {
         _reminderSettings = settings;
         _notificationPermissionGranted = enabled;
+        _ticketReminders = ticketReminders;
       });
     } catch (_) {
       // Keep defaults.
@@ -496,6 +501,47 @@ class _TravelHomeState extends State<TravelHome> {
       );
     } catch (_) {
       // Best-effort; do not block the main flow.
+    }
+  }
+
+  Future<void> _refreshTicketReminders() async {
+    try {
+      final validIds = _legs.map((l) => l.id).toSet();
+      for (final leg in _legs) {
+        final reminder = _ticketReminders[leg.id];
+        if (reminder == null) continue;
+        final booked = _booked[leg.id] ?? false;
+        if (booked || !reminder.enabled) {
+          await NotificationService.instance.cancelTicketReminder(leg.id);
+          continue;
+        }
+        await NotificationService.instance.scheduleTicketReminder(
+          legId: leg.id,
+          doctorName: doctorDisplay(leg.doctor),
+          route: '${leg.from} → ${leg.to}',
+          travelDate: _dateFor(leg),
+          reminder: reminder,
+        );
+      }
+      // Cancel and prune reminders for legs that no longer exist.
+      final staleIds = _ticketReminders.keys.where((id) => !validIds.contains(id)).toList();
+      if (staleIds.isNotEmpty) {
+        for (final id in staleIds) {
+          await NotificationService.instance.cancelTicketReminder(id);
+        }
+        final next = Map<String, TicketReminder>.from(_ticketReminders);
+        for (final id in staleIds) {
+          next.remove(id);
+        }
+        if (mounted) {
+          setState(() => _ticketReminders = next);
+        } else {
+          _ticketReminders = next;
+        }
+        await NotificationService.instance.saveTicketReminders(_ticketReminders);
+      }
+    } catch (_) {
+      // Best-effort.
     }
   }
 
@@ -561,6 +607,171 @@ class _TravelHomeState extends State<TravelHome> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('Test notification sent.')),
+    );
+  }
+
+  Future<void> _editTicketReminder(TicketLeg leg) async {
+    final existing = _ticketReminders[leg.id];
+    final travelDate = _dateFor(leg);
+    final defaultAt = DateTime(
+      travelDate.year,
+      travelDate.month,
+      travelDate.day,
+      9,
+      0,
+    );
+    var selectedDate = DateTime(
+      (existing?.scheduledAt ?? defaultAt).year,
+      (existing?.scheduledAt ?? defaultAt).month,
+      (existing?.scheduledAt ?? defaultAt).day,
+    );
+    var selectedTime = TimeOfDay(
+      hour: (existing?.scheduledAt ?? defaultAt).hour,
+      minute: (existing?.scheduledAt ?? defaultAt).minute,
+    );
+
+    final action = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Ticket reminder'),
+          content: SizedBox(
+            width: 420,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${doctorDisplay(leg.doctor)}  •  ${leg.from} → ${leg.to}',
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Travel date: ${DateFormat('EEE, d MMM yyyy').format(travelDate)}',
+                  style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade700),
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  'Set a notification/reminder for this ticket.',
+                  style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade700),
+                ),
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final picked = await showDatePicker(
+                      context: dialogContext,
+                      initialDate: selectedDate,
+                      firstDate: DateTime(2024),
+                      lastDate: DateTime(2035),
+                      helpText: 'Reminder date',
+                    );
+                    if (picked != null) {
+                      setDialogState(() => selectedDate = DateTime(picked.year, picked.month, picked.day));
+                    }
+                  },
+                  icon: const Icon(Icons.calendar_month_outlined),
+                  label: Text(DateFormat('EEE, d MMM yyyy').format(selectedDate)),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final picked = await showTimePicker(
+                      context: dialogContext,
+                      initialTime: selectedTime,
+                      helpText: 'Reminder time',
+                    );
+                    if (picked != null) {
+                      setDialogState(() => selectedTime = picked);
+                    }
+                  },
+                  icon: const Icon(Icons.schedule),
+                  label: Text(selectedTime.format(context)),
+                ),
+                if (existing?.enabled == true) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    'Current reminder: ${DateFormat('EEE, d MMM yyyy · h:mm a').format(existing!.scheduledAt)}',
+                    style: const TextStyle(fontSize: 11, color: Color(0xff0d6f67)),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            if (existing != null)
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, 'remove'),
+                child: const Text('Remove reminder'),
+              ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, 'cancel'),
+              child: const Text('Cancel'),
+            ),
+            FilledButton.icon(
+              onPressed: () => Navigator.pop(dialogContext, 'save'),
+              icon: const Icon(Icons.alarm),
+              label: const Text('Save reminder'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (action == null || action == 'cancel' || !mounted) return;
+
+    if (action == 'remove') {
+      final next = Map<String, TicketReminder>.from(_ticketReminders)..remove(leg.id);
+      setState(() => _ticketReminders = next);
+      await NotificationService.instance.cancelTicketReminder(leg.id);
+      await NotificationService.instance.saveTicketReminders(_ticketReminders);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Ticket reminder removed.')),
+      );
+      return;
+    }
+
+    // Save
+    final granted = await NotificationService.instance.requestPermission();
+    if (!mounted) return;
+    setState(() => _notificationPermissionGranted = granted);
+    if (!granted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Notification permission is required for ticket reminders.')),
+      );
+      // Still save the reminder so it can be scheduled later if permission is granted.
+    }
+
+    final scheduledAt = DateTime(
+      selectedDate.year,
+      selectedDate.month,
+      selectedDate.day,
+      selectedTime.hour,
+      selectedTime.minute,
+    );
+    final reminder = TicketReminder(enabled: true, scheduledAt: scheduledAt);
+    final next = Map<String, TicketReminder>.from(_ticketReminders)..[leg.id] = reminder;
+    setState(() => _ticketReminders = next);
+    await NotificationService.instance.saveTicketReminders(_ticketReminders);
+    await NotificationService.instance.scheduleTicketReminder(
+      legId: leg.id,
+      doctorName: doctorDisplay(leg.doctor),
+      route: '${leg.from} → ${leg.to}',
+      travelDate: travelDate,
+      reminder: reminder,
+    );
+
+    if (!mounted) return;
+    final when = DateFormat('EEE, d MMM yyyy · h:mm a').format(scheduledAt);
+    final isPast = scheduledAt.isBefore(DateTime.now());
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          isPast
+              ? 'Reminder saved for $when, but that time is in the past so it will not ring.'
+              : 'Reminder set for $when.',
+        ),
+      ),
     );
   }
   Future<void> _setBooked(TicketLeg leg, bool value) async {
@@ -1838,9 +2049,12 @@ class _TravelHomeState extends State<TravelHome> {
     final isOverridden = dateKey(travelDate) != dateKey(leg.suggestedDate);
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
-        child: Column(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => _editTicketReminder(leg),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+          child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
@@ -1901,6 +2115,16 @@ class _TravelHomeState extends State<TravelHome> {
                   onPressed: () => _changeDate(leg),
                   icon: const Icon(Icons.edit_calendar_outlined, size: 17),
                 ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  tooltip: _ticketReminders[leg.id]?.enabled == true ? 'Edit ticket reminder' : 'Add ticket reminder',
+                  onPressed: () => _editTicketReminder(leg),
+                  icon: Icon(
+                    _ticketReminders[leg.id]?.enabled == true ? Icons.alarm_on : Icons.add_alarm_outlined,
+                    size: 18,
+                    color: _ticketReminders[leg.id]?.enabled == true ? const Color(0xff0d8178) : null,
+                  ),
+                ),
                 const Spacer(),
                 TextButton.icon(
                   onPressed: () => _setBooked(leg, !booked),
@@ -1930,8 +2154,25 @@ class _TravelHomeState extends State<TravelHome> {
                   style: TextStyle(fontSize: 10, color: Colors.orange.shade900),
                 ),
               ),
+            if (_ticketReminders[leg.id]?.enabled == true)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Row(
+                  children: [
+                    const Icon(Icons.alarm_on, size: 14, color: Color(0xff0d8178)),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Text(
+                        'Reminder: ${DateFormat('EEE, d MMM yyyy · h:mm a').format(_ticketReminders[leg.id]!.scheduledAt)}',
+                        style: const TextStyle(fontSize: 11, color: Color(0xff0d6f67), fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
           ],
         ),
+      ),
       ),
     );
   }
