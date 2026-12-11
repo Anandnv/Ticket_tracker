@@ -1,6 +1,5 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
-import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest_all.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
@@ -73,27 +72,13 @@ class NotificationService {
 
   Future<void> _configureLocalTimeZone() async {
     tz.initializeTimeZones();
-    var name = 'Asia/Kolkata'; // Default for this deployment (Kerala, India).
-    try {
-      final dynamic tzResult = await FlutterTimezone.getLocalTimezone();
-      if (tzResult is String && tzResult.isNotEmpty) {
-        name = tzResult;
-      } else {
-        // flutter_timezone 4.x returns a TimezoneInfo object.
-        final dynamic id = (tzResult as dynamic).identifier;
-        if (id is String && id.isNotEmpty) name = id;
-      }
-    } catch (_) {
-      // Keep default.
-    }
+    // This app is deployed for a Kerala/India team; use IST consistently.
+    // (Avoids flutter_timezone plugin JVM/Gradle compatibility issues.)
+    const name = 'Asia/Kolkata';
     try {
       tz.setLocalLocation(tz.getLocation(name));
     } catch (_) {
-      try {
-        tz.setLocalLocation(tz.getLocation('Asia/Kolkata'));
-      } catch (_) {
-        tz.setLocalLocation(tz.UTC);
-      }
+      tz.setLocalLocation(tz.UTC);
     }
   }
 

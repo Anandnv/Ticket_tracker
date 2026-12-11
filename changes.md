@@ -191,3 +191,14 @@ This file tracks changes made on each commit/push/PR for this repository.
 
 #### Validation
 - Not run in this sandbox (Flutter/Dart unavailable). User should re-run `flutter test` locally.
+
+### 2026-12-11 — Fix Android build failure caused by flutter_timezone
+
+**Status:** Committed and pushed to `origin/arena/f939e282-ticket-tracker`.
+
+#### Fix
+- Removed `flutter_timezone` dependency (caused Kotlin/Java JVM target mismatch on the user's Flutter/Android toolchain).
+- `lib/notification_service.dart` now uses `Asia/Kolkata` directly for reminder scheduling (appropriate for this Kerala/India deployment) and no longer depends on `flutter_timezone`.
+
+#### Validation
+- Not run in this sandbox (Flutter/Dart unavailable). User should re-run `flutter pub get` and `flutter run`.
