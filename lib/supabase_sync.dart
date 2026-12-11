@@ -46,7 +46,7 @@ class SupabaseSyncService {
     if (!SupabaseConfig.isConfigured || _initialized) return;
     await Supabase.initialize(
       url: SupabaseConfig.url,
-      anonKey: SupabaseConfig.anonKey,
+      publishableKey: SupabaseConfig.anonKey,
     );
     _initialized = true;
   }

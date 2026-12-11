@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
@@ -594,18 +594,24 @@ class _TravelHomeState extends State<TravelHome> {
                   ),
                 ),
                 const SizedBox(height: 14),
-                DropdownButtonFormField<CampCity>(
-                  value: selectedCity,
+                InputDecorator(
                   decoration: const InputDecoration(labelText: 'Camp location'),
-                  items: CampCity.values
-                      .map((city) => DropdownMenuItem(
-                            value: city,
-                            child: Text('${city.label} (${city.station})'),
-                          ))
-                      .toList(),
-                  onChanged: (city) {
-                    if (city != null) refreshDialog(() => selectedCity = city);
-                  },
+                  child: DropdownButtonHideUnderline(
+                    child: DropdownButton<CampCity>(
+                      value: selectedCity,
+                      isExpanded: true,
+                      isDense: true,
+                      items: CampCity.values
+                          .map((city) => DropdownMenuItem(
+                                value: city,
+                                child: Text('${city.label} (${city.station})'),
+                              ))
+                          .toList(),
+                      onChanged: (city) {
+                        if (city != null) refreshDialog(() => selectedCity = city);
+                      },
+                    ),
+                  ),
                 ),
                 const SizedBox(height: 14),
                 OutlinedButton.icon(
@@ -855,7 +861,6 @@ class _TravelHomeState extends State<TravelHome> {
 
     if (accepted != true || !mounted) return;
 
-    final previousLegs = buildTicketLegs(_visits);
     final nextLegs = buildTicketLegs(parsed.visits);
     final reconciled = reconcileState(
       newLegs: nextLegs,
@@ -901,7 +906,7 @@ class _TravelHomeState extends State<TravelHome> {
       for (final leg in pending) {
         if (leg.doctor != lastDoctor) {
           if (lastDoctor != null) buffer.writeln('');
-          buffer.writeln('${doctorDisplay(leg.doctor)}');
+          buffer.writeln(doctorDisplay(leg.doctor));
           lastDoctor = leg.doctor;
         }
         final travelDate = DateFormat('EEE, d MMM yyyy').format(_dateFor(leg));
@@ -1767,19 +1772,24 @@ class _TravelHomeState extends State<TravelHome> {
               Row(
                 children: [
                   Expanded(
-                    child: DropdownButtonFormField<String>(
-                      value: doctors.contains(_doctorFilter) ? _doctorFilter : 'All',
-                      isDense: true,
+                    child: InputDecorator(
                       decoration: const InputDecoration(
                         labelText: 'Doctor',
                         border: OutlineInputBorder(),
                         contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 10),
                       ),
-                      items: [
-                        const DropdownMenuItem(value: 'All', child: Text('All doctors')),
-                        ...doctors.map((d) => DropdownMenuItem(value: d, child: Text(doctorDisplay(d)))),
-                      ],
-                      onChanged: (value) => setState(() => _doctorFilter = value ?? 'All'),
+                      child: DropdownButtonHideUnderline(
+                        child: DropdownButton<String>(
+                          value: doctors.contains(_doctorFilter) ? _doctorFilter : 'All',
+                          isDense: true,
+                          isExpanded: true,
+                          items: [
+                            const DropdownMenuItem(value: 'All', child: Text('All doctors')),
+                            ...doctors.map((d) => DropdownMenuItem(value: d, child: Text(doctorDisplay(d)))),
+                          ],
+                          onChanged: (value) => setState(() => _doctorFilter = value ?? 'All'),
+                        ),
+                      ),
                     ),
                   ),
                   const SizedBox(width: 10),
