@@ -84,7 +84,9 @@ This file tracks changes made on each commit/push/PR for this repository.
 
 ### 2026-12-11 — Supabase sync + daily pending-ticket reminders (Android notifications)
 
-**Status:** Committed locally on this branch (pending push at time of writing). Flutter/Dart was not available in the sandbox, so `flutter pub get` / `flutter analyze` / `flutter test` / APK build were **not** executed here. Supabase project/migrations were applied via Supabase API tools.
+**Commit:** `3654bdf`
+
+**Status:** Committed and pushed to `origin/arena/f939e282-ticket-tracker`. Flutter/Dart was not available in the sandbox, so `flutter pub get` / `flutter analyze` / `flutter test` / APK build were **not** executed here. Supabase project/migrations were applied via Supabase API tools.
 
 #### Supabase (company-owned project setup)
 - Created Supabase project `karunya-camp-travel` (ref: `oknfyhpxsytssvnssnpl`, org: `Anandnv's Org` / `vmqipcosvcbxvuradqnv`, region: `ap-south-1`, plan: `free`, status: `ACTIVE_HEALTHY`).
