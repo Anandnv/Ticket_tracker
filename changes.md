@@ -264,3 +264,16 @@ This file tracks changes made on each commit/push/PR for this repository.
 
 #### Fix
 - Awaited returned Futures inside `requestPermissionIfFirstLaunch()` try/catch to resolve `unawaited_return_in_try_block` warnings.
+
+### 2026-12-12 — Fix scheduled notifications not firing
+
+**Status:** Committed and pushed to `origin/arena/f939e282-ticket-tracker`.
+
+#### Fix
+- Added `SCHEDULE_EXACT_ALARM` (and `WAKE_LOCK`) Android permissions for time-based reminders.
+- Switched scheduled reminders to `exactAllowWhileIdle` when exact alarms are allowed, with fallback to inexact mode.
+- Added exact-alarm permission request on app startup and when enabling/saving reminders.
+- Kept immediate test notification behavior unchanged.
+
+#### Validation
+- Not run in this sandbox (Flutter/Dart unavailable). User should rebuild app and verify on Android device/emulator (Android 14 requires allowing Alarms & reminders for exact scheduling).

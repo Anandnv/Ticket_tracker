@@ -145,6 +145,8 @@ class _TravelHomeState extends State<TravelHome> {
       final granted = await NotificationService.instance.requestPermissionIfFirstLaunch();
       if (!mounted) return;
       setState(() => _notificationPermissionGranted = granted);
+      // Request exact-alarm permission for time-based reminders (Android 12+).
+      await NotificationService.instance.requestExactAlarmPermission();
     } catch (_) {
       // Best-effort; app continues without notification permission.
     }
@@ -556,6 +558,8 @@ class _TravelHomeState extends State<TravelHome> {
         );
         // Still save the preference so it activates once permission is granted.
       }
+      // Needed for time-based reminders to fire reliably.
+      await NotificationService.instance.requestExactAlarmPermission();
     }
 
     final next = _reminderSettings.copyWith(enabled: enabled);
@@ -741,6 +745,7 @@ class _TravelHomeState extends State<TravelHome> {
       );
       // Still save the reminder so it can be scheduled later if permission is granted.
     }
+    await NotificationService.instance.requestExactAlarmPermission();
 
     final scheduledAt = DateTime(
       selectedDate.year,

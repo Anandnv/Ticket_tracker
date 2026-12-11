@@ -147,6 +147,38 @@ class NotificationService {
     }
   }
 
+  Future<bool> requestExactAlarmPermission() async {
+    if (!_available) {
+      await initialize();
+    }
+    if (!_available) return false;
+    final android = _plugin.resolvePlatformSpecificImplementation<
+        AndroidFlutterLocalNotificationsPlugin>();
+    if (android == null) return true;
+    try {
+      final canExact = await android.canScheduleExactNotifications() ?? false;
+      if (canExact) return true;
+      final granted = await android.requestExactAlarmsPermission() ?? false;
+      return granted;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<AndroidScheduleMode> _preferredAndroidScheduleMode() async {
+    if (!_available) return AndroidScheduleMode.inexactAllowWhileIdle;
+    final android = _plugin.resolvePlatformSpecificImplementation<
+        AndroidFlutterLocalNotificationsPlugin>();
+    if (android == null) return AndroidScheduleMode.inexactAllowWhileIdle;
+    try {
+      final canExact = await android.canScheduleExactNotifications() ?? false;
+      if (canExact) return AndroidScheduleMode.exactAllowWhileIdle;
+    } catch (_) {
+      // Fall back to inexact.
+    }
+    return AndroidScheduleMode.inexactAllowWhileIdle;
+  }
+
   Future<bool> areNotificationsEnabled() async {
     if (!_available) return false;
     final android = _plugin.resolvePlatformSpecificImplementation<
@@ -207,6 +239,7 @@ class NotificationService {
       ),
     );
 
+    final scheduleMode = await _preferredAndroidScheduleMode();
     try {
       await _plugin.zonedSchedule(
         _dailyReminderId,
@@ -214,13 +247,31 @@ class NotificationService {
         body,
         scheduled,
         details,
-        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        androidScheduleMode: scheduleMode,
         uiLocalNotificationDateInterpretation:
             UILocalNotificationDateInterpretation.absoluteTime,
         matchDateTimeComponents: DateTimeComponents.time,
       );
     } catch (e) {
-      debugPrint('Failed to schedule reminder: $e');
+      debugPrint('Failed to schedule reminder ($scheduleMode): $e');
+      // Fallback to inexact if exact scheduling is not permitted.
+      if (scheduleMode == AndroidScheduleMode.exactAllowWhileIdle) {
+        try {
+          await _plugin.zonedSchedule(
+            _dailyReminderId,
+            title,
+            body,
+            scheduled,
+            details,
+            androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+            uiLocalNotificationDateInterpretation:
+                UILocalNotificationDateInterpretation.absoluteTime,
+            matchDateTimeComponents: DateTimeComponents.time,
+          );
+        } catch (e2) {
+          debugPrint('Failed to schedule inexact reminder fallback: $e2');
+        }
+      }
     }
   }
 
@@ -341,6 +392,7 @@ class NotificationService {
       ),
     );
 
+    final scheduleMode = await _preferredAndroidScheduleMode();
     try {
       await _plugin.zonedSchedule(
         id,
@@ -348,12 +400,28 @@ class NotificationService {
         '$route on ${travelDate.day}/${travelDate.month}/${travelDate.year} is still pending booking.',
         scheduled,
         details,
-        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        androidScheduleMode: scheduleMode,
         uiLocalNotificationDateInterpretation:
             UILocalNotificationDateInterpretation.absoluteTime,
       );
     } catch (e) {
-      debugPrint('Failed to schedule ticket reminder: $e');
+      debugPrint('Failed to schedule ticket reminder ($scheduleMode): $e');
+      if (scheduleMode == AndroidScheduleMode.exactAllowWhileIdle) {
+        try {
+          await _plugin.zonedSchedule(
+            id,
+            'Ticket reminder: $doctorName',
+            '$route on ${travelDate.day}/${travelDate.month}/${travelDate.year} is still pending booking.',
+            scheduled,
+            details,
+            androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+            uiLocalNotificationDateInterpretation:
+                UILocalNotificationDateInterpretation.absoluteTime,
+          );
+        } catch (e2) {
+          debugPrint('Failed to schedule inexact ticket reminder fallback: $e2');
+        }
+      }
     }
   }
 
