@@ -285,3 +285,10 @@ This file tracks changes made on each commit/push/PR for this repository.
 - Added debug-only diagnostics for exact-alarm permission checks, requested scheduling mode, scheduled time and timezone, past reminder rejection, and inexact fallback. No ticket names or routes are logged.
 - These logs are diagnostic only; they do not change reminder scheduling or establish that a notification was delivered.
 - Validation: `git diff --check` passed. Flutter/Dart and a physical Android device were unavailable in the sandbox; device verification is still required.
+
+### Try Android alarm-clock scheduling for reminders
+
+- Prefer Android alarm-clock scheduling for daily and per-ticket reminders when exact-alarm access is available, following the user's OnePlus timing reports. This may add an alarm icon or appear as the next system alarm.
+- Fall back to exact-while-idle and then inexact scheduling if the preferred mode fails; debug diagnostics identify the mode accepted. An accepted scheduling request does not guarantee on-time delivery.
+- Added unit tests for the scheduling fallback order and failure reporting, and documented the visible system behavior and timezone.
+- Validation: Flutter/Dart and a physical Android device are unavailable in the sandbox, so analyzer, tests, and delivery timing still require local verification.

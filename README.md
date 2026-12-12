@@ -45,6 +45,7 @@ Core workflow, Supabase sync, local reminders, and per-ticket reminders are impl
 - Daily pending-ticket reminder notification (configurable time; enable/disable; test notification).
 - Per-ticket local reminder notifications (stored on-device, rescheduled on startup, cancelled when booked/removed).
 - Android notification receivers configured for scheduled notifications / reboot reschedule.
+- On Android, reminders prefer alarm-clock scheduling when exact-alarm access is allowed. The phone may show them as its next alarm or display an alarm icon. If that mode fails, scheduling falls back to exact-while-idle and then inexact; device policies may still delay delivery.
 
 ### Cloud sync (Supabase)
 - Email/password sign-in (Supabase Auth).
@@ -133,7 +134,7 @@ Manifest includes:
 - `POST_NOTIFICATIONS` (reminders)
 - `RECEIVE_BOOT_COMPLETED` / `VIBRATE` (scheduled notification support)
 
-The app asks for notification permission on first launch and also when enabling/sending reminders.
+The app asks for notification permission on first launch and also when enabling/sending reminders. Scheduled reminders also request Alarms & reminders access on supported Android versions. Reminder times currently use Asia/Kolkata.
 
 ## Build & run
 
