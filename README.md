@@ -14,10 +14,12 @@ Core workflow, Supabase sync, local reminders, and per-ticket reminders are impl
 
 ### Tour plan & visits
 - Preloaded December 2026 sample plan for quick review.
-- Import monthly tour plan text (paste text), parse doctor visits, and review parsed visits before applying. Headings such as `VISIT DECEMBER 2026` and `VISITS : OCTOBER 2026` are supported.
+- Import tour plan text and review parsed visits before applying; headings are optional. Dates and doctor names can be on each line. When a year or month is missing, the app asks for it; it asks separately for each unknown visit location. Recognized TVM/Thrissur labels remain optional context.
+- For an unknown location, choose Thrissur/Trivandrum or enter a custom From and To / visiting place with an optional return ticket. Numeric dates use day/month/year; two-digit years are interpreted as 2000–2099.
 - Add, edit, and delete visits manually. Enter a doctor, visit date, From location and To / visiting place; choose whether to add a return ticket.
 - Manual visits create the entered one-way route plus an optional return. The return date defaults to the visit date and can be changed on the ticket. Manual routes remain separate from automatically generated imported routes.
 - Duplicate-visit detection and parser warnings (unparsed lines / conflicts) during import.
+- Import supports rows such as `October 1 2026 TVM - Dr. Tahsin` or `13/12/26 - Dr. Anand`. Each visit needs its date and `Dr.`-prefixed name on the same line. It is a rule-based parser, not free-form understanding: check every visit and warning in the review before replacing a plan.
 - Visit list grouped by date and city.
 
 ### Ticket generation (route engine)

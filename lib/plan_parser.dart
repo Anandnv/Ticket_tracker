@@ -12,172 +12,300 @@ class PlanParseResult {
   final String? monthLabel;
 }
 
-/// Parses the monthly tour-plan text format used by the ops team.
-///
-/// Expected shape (example):
-///   Dr. TAHSIN, Dr. SUHAIL'S VISIT DECEMBER 2026
-///   TVM:
-///   Visit #1 : December 4 (Friday) - Dr. Suhail
-///   Thrissur:
-///   Visit #2: December 10 (Thursday) - Dr. Tahsin and Dr. Musafir
-///
-/// Returns a [PlanParseResult] with normalized, deduped visits and any warnings
-/// about lines that could not be understood.
-PlanParseResult parseTourPlanDetailed(String text) {
-  final monthHeading = RegExp(
-    r'\bvisits?\b\s*:?\s*([A-Za-z]+)\s+(20\d{2})\b',
-    caseSensitive: false,
-  );
-  final monthMatch = monthHeading.firstMatch(text);
-  if (monthMatch == null) {
-    throw const FormatException(
-      'Could not find a heading like “VISIT DECEMBER 2026” or “VISITS : OCTOBER 2026”.',
-    );
+/// One doctor visit discovered in the source. Missing information stays null
+/// until the user supplies it; no year or location is silently guessed.
+class PlanImportEntry {
+  const PlanImportEntry({
+    required this.doctor,
+    required this.day,
+    required this.month,
+    required this.year,
+    required this.city,
+  });
+
+  final String doctor;
+  final int day;
+  final int? month;
+  final int? year;
+  final CampCity? city;
+}
+
+/// An explicit route for an imported visit outside the automatic camp cities.
+class ManualImportRoute {
+  const ManualImportRoute({
+    required this.from,
+    required this.to,
+    required this.includeReturn,
+  });
+
+  final String from;
+  final String to;
+  final bool includeReturn;
+}
+
+class PlanImportDraft {
+  const PlanImportDraft({required this.entries, required this.warnings});
+
+  final List<PlanImportEntry> entries;
+  final List<String> warnings;
+
+  bool get needsYear => entries.any((entry) => entry.year == null);
+  bool get needsMonth => entries.any((entry) => entry.month == null);
+  bool get needsLocations => entries.any((entry) => entry.city == null);
+  bool get needsDetails => needsYear || needsMonth || needsLocations;
+
+  /// Builds a review only after all missing fields have been explicitly filled.
+  PlanParseResult resolve({
+    int? defaultYear,
+    int? defaultMonth,
+    Map<int, CampCity> locations = const {},
+    Map<int, ManualImportRoute> customRoutes = const {},
+  }) {
+    final visits = <CampVisit>[];
+    final resultWarnings = [...warnings];
+    final seen = <CampVisit>{};
+    for (var i = 0; i < entries.length; i++) {
+      final entry = entries[i];
+      final year = entry.year ?? defaultYear;
+      final month = entry.month ?? defaultMonth;
+      final city = entry.city ?? locations[i];
+      final customRoute = entry.city == null ? customRoutes[i] : null;
+      if (year == null || year < 2000 || year > 2099) {
+        throw const FormatException('Choose a year between 2000 and 2099 for dates missing a year.');
+      }
+      if (month == null || month < 1 || month > 12) {
+        throw const FormatException('Choose a month for dates missing a month.');
+      }
+      final date = DateTime(year, month, entry.day);
+      if (date.year != year || date.month != month || date.day != entry.day) {
+        throw FormatException('Invalid visit date for ${doctorDisplay(entry.doctor)}: ${entry.day}/$month/$year.');
+      }
+      late final CampVisit visit;
+      if (customRoute != null) {
+        final from = normalizeLocation(customRoute.from);
+        final to = normalizeLocation(customRoute.to);
+        if (from.isEmpty || to.isEmpty || from.toUpperCase() == to.toUpperCase()) {
+          throw FormatException('Enter different From and To locations for ${doctorDisplay(entry.doctor)} on day ${entry.day}.');
+        }
+        visit = CampVisit(
+          doctor: entry.doctor, date: date, city: CampCity.custom,
+          travelFrom: from, customPlace: to, includeReturn: customRoute.includeReturn,
+        );
+      } else {
+        if (city == null || city == CampCity.custom) {
+          throw FormatException('Choose a location for ${doctorDisplay(entry.doctor)} on day ${entry.day}.');
+        }
+        visit = CampVisit(doctor: entry.doctor, date: date, city: city);
+      }
+      if (!seen.add(visit)) {
+        resultWarnings.add('Duplicate skipped: ${doctorDisplay(entry.doctor)} on ${visit.dateKey} (${visit.placeLabel}).');
+        continue;
+      }
+      visits.add(visit);
+    }
+
+    if (visits.isEmpty) throw const FormatException('No visits found to import.');
+    visits.sort((a, b) {
+      final byDate = a.date.compareTo(b.date);
+      if (byDate != 0) return byDate;
+      final byCity = a.placeLabel.compareTo(b.placeLabel);
+      if (byCity != 0) return byCity;
+      return a.doctor.compareTo(b.doctor);
+    });
+
+    final byDoctorDay = <String, List<CampVisit>>{};
+    for (final visit in visits) {
+      byDoctorDay.putIfAbsent('${visit.doctor}|${visit.dateKey}', () => []).add(visit);
+    }
+    for (final group in byDoctorDay.values) {
+      final cities = group.map((v) => v.placeLabel).toSet();
+      if (cities.length > 1) {
+        final first = group.first;
+        resultWarnings.add('Conflict: ${doctorDisplay(first.doctor)} is listed in multiple cities on ${first.dateKey} (${cities.join(' and ')}). Please verify.');
+      }
+    }
+
+    final months = visits.map((v) => '${v.date.year}-${v.date.month}').toSet();
+    final first = visits.first.date;
+    final monthLabel = months.length == 1 ? '${_monthNames[first.month - 1]} ${first.year}' : null;
+    return PlanParseResult(visits: visits, warnings: resultWarnings, monthLabel: monthLabel);
   }
+}
 
-  final month = _monthNumber(monthMatch.group(1)!);
-  final year = int.parse(monthMatch.group(2)!);
-  final monthLabel = '${_titleCase(monthMatch.group(1)!)} $year';
+const _monthNames = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
 
-  CampCity? currentCity;
-  final visits = <CampVisit>[];
+int? _monthNumber(String value) {
+  final lower = value.toLowerCase();
+  if (lower.length < 3) return null;
+  final short = lower.substring(0, 3);
+  for (var i = 0; i < _monthNames.length; i++) {
+    if (_monthNames[i].toLowerCase().startsWith(short)) return i + 1;
+  }
+  return null;
+}
+
+final _monthWord = RegExp(
+  r'\b(?:january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\b',
+  caseSensitive: false,
+);
+final _yearWord = RegExp(r'\b20\d{2}\b');
+final _doctorPattern = RegExp(
+  "Dr\\.?\\s+([A-Za-z][A-Za-z'\u2019\\-]*)",
+  caseSensitive: false,
+);
+final _visitPrefix = RegExp(r'^\s*visit\s*#?\s*\d+\s*:\s*', caseSensitive: false);
+final _visitMarker = RegExp(r'^\s*visit\b', caseSensitive: false);
+final _monthFirst = RegExp(
+  r'\b(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\s+(\d{1,2})(?:st|nd|rd|th)?\b',
+  caseSensitive: false,
+);
+final _dayFirst = RegExp(
+  r'\b(\d{1,2})(?:st|nd|rd|th)?\s+(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\b',
+  caseSensitive: false,
+);
+final _numericDate = RegExp(r'\b(\d{1,2})[/-](\d{1,2})(?:[/-](\d{4}|\d{2}))?(?![\d/\-])');
+final _dayOnly = RegExp(r'^\s*(\d{1,2})(?:st|nd|rd|th)?(?:\s*\([^)]*\))?\s*[-–:]');
+
+Set<CampCity> _citiesIn(String line) {
+  final cities = <CampCity>{};
+  if (RegExp(r'\b(?:thrissur|trissur|tcr)\b', caseSensitive: false).hasMatch(line)) {
+    cities.add(CampCity.thrissur);
+  }
+  if (RegExp(r'\b(?:tvm|tvc|trivandrum|thiruvananthapuram)\b', caseSensitive: false).hasMatch(line)) {
+    cities.add(CampCity.trivandrum);
+  }
+  return cities;
+}
+
+/// Extracts visit rows from the text. Month/year headings and city labels are
+/// optional: details missing or ambiguous after extraction are resolved by the
+/// user before a plan can be reviewed or applied.
+PlanImportDraft analyzeTourPlan(String text) {
+  final years = _yearWord.allMatches(text).map((m) => int.parse(m.group(0)!)).toSet();
+  for (final match in _numericDate.allMatches(text)) {
+    final rawYear = match.group(3);
+    if (rawYear != null) {
+      final year = int.parse(rawYear);
+      years.add(rawYear.length == 2 ? 2000 + year : year);
+    }
+  }
+  final months = _monthWord.allMatches(text).map((m) => _monthNumber(m.group(0)!)).whereType<int>().toSet();
+  final globalYear = years.length == 1 ? years.single : null;
+  final globalMonth = months.length == 1 ? months.single : null;
+  final entries = <PlanImportEntry>[];
   final warnings = <String>[];
-  final seen = <String>{};
-
-  final visitLine = RegExp(
-    r'Visit\s*#?\s*\d+\s*:\s*(?:[A-Za-z]+\s+)?(\d{1,2})(?:st|nd|rd|th)?(?:\s*\([^)]*\))?\s*[-–]\s*(.*)',
-    caseSensitive: false,
-  );
-  // Capture doctor names after "Dr"/"Dr.". Allows hyphens/apostrophes.
-  final doctorPattern = RegExp(
-    "Dr\\.?\\s+([A-Za-z][A-Za-z'\u2019\\-]*)",
-    caseSensitive: false,
-  );
-  final visitMarker = RegExp(r'^\s*visit\b', caseSensitive: false);
+  final numberedVisit = RegExp(r'^\s*visit\s*#?\s*\d+', caseSensitive: false);
+  CampCity? currentCity;
 
   for (final rawLine in text.split(RegExp(r'\r?\n'))) {
     final line = rawLine.trim();
     if (line.isEmpty) continue;
-
-    final lower = line.toLowerCase();
-    final isVisitLine = visitMarker.hasMatch(lower) && !monthHeading.hasMatch(lower);
-
-    // City header detection (e.g. "TVM:", "Thrissur (Atreya Hospital):").
-    if (!isVisitLine && !monthHeading.hasMatch(lower)) {
-      final hasThrissur = lower.contains('thrissur') || lower.contains('trissur');
-      final hasTvm = RegExp(r'\btvm\b').hasMatch(lower) ||
-          lower.contains('trivandrum') ||
-          lower.contains('thiruvananthapuram');
-      // Skip lines that look like the title/heading (e.g. "... VISIT DECEMBER 2026").
-      final looksLikeHeading = RegExp(r'\bvisit\b.*\b20\d{2}\b', caseSensitive: false).hasMatch(line);
-      if ((hasThrissur || hasTvm) && !looksLikeHeading) {
-        // Prefer Thrissur if explicitly named; otherwise TVM/Trivandrum.
-        currentCity = hasThrissur ? CampCity.thrissur : CampCity.trivandrum;
+    final doctors = _doctorPattern.allMatches(line).toList();
+    final cities = _citiesIn(line);
+    final prefix = _visitPrefix.firstMatch(line);
+    final isVisitLine = _visitMarker.hasMatch(line);
+    if (doctors.isEmpty && !isVisitLine) {
+      if (cities.length == 1) {
+        currentCity = cities.single;
         continue;
       }
+      // Do not carry a previous city into an unknown or ambiguous section.
+      final unknownLabel = cities.isEmpty &&
+          !_monthWord.hasMatch(line) &&
+          !_yearWord.hasMatch(line) &&
+          RegExp(r'^[A-Za-z][A-Za-z .()/&\-]{0,79}:?\s*$').hasMatch(line);
+      if (cities.length > 1 || unknownLabel) {
+        currentCity = null;
+      }
     }
 
-    final match = visitLine.firstMatch(line);
-    if (match == null) {
-      // Warn only for lines that look like they were meant to be visit rows.
-      if (isVisitLine) {
-        warnings.add('Could not parse: "$line"');
+    // Skip the visit number itself before looking for dates.
+    final content = prefix == null ? line : line.substring(prefix.end);
+    final monthFirst = _monthFirst.firstMatch(content);
+    final dayFirst = _dayFirst.firstMatch(content);
+    final numeric = _numericDate.firstMatch(content);
+    final dayOnly = _dayOnly.firstMatch(content);
+    int? day;
+    int? month;
+    int? dateStart;
+    int? dateEnd;
+    int? explicitYear;
+    if (monthFirst != null) {
+      dateStart = monthFirst.start;
+      dateEnd = monthFirst.end;
+      month = _monthNumber(monthFirst.group(1)!);
+      day = int.parse(monthFirst.group(2)!);
+    } else if (dayFirst != null) {
+      dateStart = dayFirst.start;
+      dateEnd = dayFirst.end;
+      day = int.parse(dayFirst.group(1)!);
+      month = _monthNumber(dayFirst.group(2)!);
+    } else if (numeric != null) {
+      dateStart = numeric.start;
+      dateEnd = numeric.end;
+      day = int.parse(numeric.group(1)!);
+      month = int.parse(numeric.group(2)!);
+      final numericYear = numeric.group(3);
+      if (numericYear != null) {
+        final parsedYear = int.parse(numericYear);
+        explicitYear = numericYear.length == 2 ? 2000 + parsedYear : parsedYear;
+      }
+    } else if (dayOnly != null) {
+      dateStart = dayOnly.start;
+      dateEnd = dayOnly.end;
+      day = int.parse(dayOnly.group(1)!);
+    }
+
+    if (day == null || doctors.isEmpty) {
+      final likelyUnparsedRow = doctors.isNotEmpty &&
+          !_monthWord.hasMatch(line) && !_yearWord.hasMatch(line);
+      if (numberedVisit.hasMatch(line) || (day != null && doctors.isEmpty) || likelyUnparsedRow) {
+        warnings.add(doctors.isEmpty ? 'No doctor name found in: "$line"' : 'Could not parse: "$line"');
       }
       continue;
     }
-    if (currentCity == null) {
-      warnings.add('Visit has no city heading above it: "$line"');
-      continue;
+    if (month != null && (month < 1 || month > 12)) {
+      throw FormatException('Invalid month in: "$line"');
     }
-
-    final day = int.parse(match.group(1)!);
-    DateTime date;
-    try {
-      date = DateTime(year, month, day);
-    } catch (_) {
-      warnings.add('Invalid date in: "$line"');
-      continue;
+    final rowYears = _yearWord.allMatches(content).map((m) => int.parse(m.group(0)!)).toSet();
+    final year = explicitYear ?? (rowYears.length == 1 ? rowYears.single : globalYear);
+    // Do not reuse a previous city when a row appears to name an
+    // unrecognised place around the date; ask the user instead.
+    final unknownPrefix = cities.isEmpty &&
+        RegExp(r'[A-Za-z]').hasMatch(content.substring(0, dateStart ?? 0));
+    final doctorInContent = _doctorPattern.firstMatch(content);
+    var betweenDateAndDoctor = '';
+    if (dateEnd != null && doctorInContent != null && doctorInContent.start >= dateEnd) {
+      betweenDateAndDoctor = content.substring(dateEnd, doctorInContent.start)
+          .replaceAll(_yearWord, '')
+          .replaceAll(RegExp(r'\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b', caseSensitive: false), '');
     }
-
-    final doctorMatches = doctorPattern.allMatches(match.group(2)!).toList();
-    if (doctorMatches.isEmpty) {
-      warnings.add('No doctor name found in: "$line"');
-      continue;
-    }
-
-    for (final m in doctorMatches) {
-      final doctor = normalizeDoctorName(m.group(1)!);
+    final unknownSuffix = cities.isEmpty && RegExp(r'[A-Za-z]').hasMatch(betweenDateAndDoctor);
+    if (unknownPrefix || unknownSuffix) currentCity = null;
+    final city = cities.length == 1 ? cities.single : (cities.isEmpty ? currentCity : null);
+    for (final match in doctors) {
+      final doctor = normalizeDoctorName(match.group(1)!);
       if (doctor.isEmpty) continue;
-      final visit = CampVisit(doctor: doctor, date: dateOnly(date), city: currentCity);
-      final key = '${visit.doctor}|${visit.dateKey}|${visit.city.name}';
-      if (seen.contains(key)) {
-        warnings.add('Duplicate skipped: ${doctorDisplay(doctor)} on ${visit.dateKey} (${currentCity.label}).');
-        continue;
-      }
-      seen.add(key);
-      visits.add(visit);
+      entries.add(PlanImportEntry(
+        doctor: doctor,
+        day: day,
+        month: month ?? globalMonth,
+        year: year,
+        city: city,
+      ));
     }
   }
-
-  if (visits.isEmpty) {
-    throw const FormatException(
-      'No visits found. Check that city headings and “Visit #” lines are included.',
-    );
+  if (entries.isEmpty) {
+    throw const FormatException('No visits found. Include a date and doctor name for each visit.');
   }
-
-  // Deterministic order for review.
-  visits.sort((a, b) {
-    final byDate = a.date.compareTo(b.date);
-    if (byDate != 0) return byDate;
-    final byCity = a.city.label.compareTo(b.city.label);
-    if (byCity != 0) return byCity;
-    return a.doctor.compareTo(b.doctor);
-  });
-
-  // Detect same-doctor same-day different-city conflicts.
-  final byDoctorDay = <String, List<CampVisit>>{};
-  for (final v in visits) {
-    byDoctorDay.putIfAbsent('${v.doctor}|${v.dateKey}', () => []).add(v);
-  }
-  for (final entry in byDoctorDay.entries) {
-    final cities = entry.value.map((v) => v.city.label).toSet();
-    if (cities.length > 1) {
-      final doctor = entry.value.first.doctor;
-      final day = entry.value.first.dateKey;
-      warnings.add(
-        'Conflict: ${doctorDisplay(doctor)} is listed in multiple cities on $day (${cities.join(' and ')}). Please verify.',
-      );
-    }
-  }
-
-  return PlanParseResult(visits: visits, warnings: warnings, monthLabel: monthLabel);
+  return PlanImportDraft(entries: entries, warnings: warnings);
 }
 
-/// Backwards-compatible wrapper used by existing tests and simple callers.
+/// Parses plans with enough information to resolve each visit. Callers with
+/// missing details can use [analyzeTourPlan] and supply them to [PlanImportDraft.resolve].
+PlanParseResult parseTourPlanDetailed(String text) => analyzeTourPlan(text).resolve();
+
 List<CampVisit> parseTourPlan(String text) => parseTourPlanDetailed(text).visits;
-
-int _monthNumber(String value) {
-  if (value.length < 3) throw FormatException('Unknown month: $value');
-  final month = value.toLowerCase().substring(0, 3);
-  const months = {
-    'jan': 1,
-    'feb': 2,
-    'mar': 3,
-    'apr': 4,
-    'may': 5,
-    'jun': 6,
-    'jul': 7,
-    'aug': 8,
-    'sep': 9,
-    'oct': 10,
-    'nov': 11,
-    'dec': 12,
-  };
-  final result = months[month];
-  if (result == null) throw FormatException('Unknown month: $value');
-  return result;
-}
-
-String _titleCase(String value) => value.isEmpty
-    ? value
-    : '${value[0].toUpperCase()}${value.substring(1).toLowerCase()}';

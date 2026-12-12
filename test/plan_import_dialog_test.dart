@@ -82,6 +82,92 @@ Visit #1: December 3 (Thursday) - Dr. Suhail
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('asks for a missing year and each missing visit location',
+      (tester) async {
+    await tester.pumpWidget(testApp());
+    await tester.tap(find.text('Open import'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '''
+October 1 - Dr. Tahsin and Dr. Musthafa
+''');
+    await tester.tap(find.text('Review import'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Complete import details'), findsOneWidget);
+    expect(find.byKey(const ValueKey('import-year')), findsOneWidget);
+    expect(find.byKey(const ValueKey('import-location-0')), findsOneWidget);
+    expect(find.byKey(const ValueKey('import-location-1')), findsOneWidget);
+    await tester.tap(find.text('Continue to review'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Choose a year'), findsOneWidget);
+
+    await tester.enterText(find.byKey(const ValueKey('import-year')), '2026');
+    await tester.tap(find.text('Continue to review'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Choose a location'), findsWidgets);
+
+    await tester.ensureVisible(find.byKey(const ValueKey('import-location-0')));
+    await tester.tap(find.byKey(const ValueKey('import-location-0')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Thrissur').last);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const ValueKey('import-location-1')));
+    await tester.tap(find.byKey(const ValueKey('import-location-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Trivandrum / TVM').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Continue to review'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Review 2 doctor visits'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('asks for a month if a date contains only a day', (tester) async {
+    await tester.pumpWidget(testApp());
+    await tester.tap(find.text('Open import'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '''
+2026
+TVM:
+Visit #1: 13 - Dr. Anand
+''');
+    await tester.tap(find.text('Review import'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('import-month')), findsOneWidget);
+    expect(find.byKey(const ValueKey('import-year')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('import-month')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('December').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Continue to review'));
+    await tester.pumpAndSettle();
+    expect(find.text('Review 1 doctor visits'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('accepts a custom missing location with an explicit route',
+      (tester) async {
+    await tester.pumpWidget(testApp());
+    await tester.tap(find.text('Open import'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'December 13 2026 - Dr. Anand');
+    await tester.tap(find.text('Review import'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('import-location-0')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Other location').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('import-from-0')), 'TIR');
+    await tester.enterText(find.byKey(const ValueKey('import-to-0')), 'Kochi');
+    await tester.ensureVisible(find.byType(CheckboxListTile));
+    await tester.tap(find.byType(CheckboxListTile));
+    await tester.tap(find.text('Continue to review'));
+    await tester.pumpAndSettle();
+    expect(find.text('Review 1 doctor visits'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('invalid text displays an error and can be corrected',
       (tester) async {
     await tester.pumpWidget(testApp());
@@ -91,7 +177,7 @@ Visit #1: December 3 (Thursday) - Dr. Suhail
     await tester.tap(find.text('Review import'));
     await tester.pumpAndSettle();
 
-    expect(find.textContaining('Could not find a heading'), findsOneWidget);
+    expect(find.textContaining('No visits found'), findsOneWidget);
     await tester.enterText(find.byType(TextField), '''
 VISIT DECEMBER 2026
 TVM:

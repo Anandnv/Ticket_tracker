@@ -322,3 +322,10 @@ This file tracks changes made on each commit/push/PR for this repository.
 - Extended tour-plan parsing to accept both singular and plural headings, with or without a colon, including `VISITS : OCTOBER 2026`. Short invalid month names now produce a readable format error instead of a range error.
 - Added a regression fixture based on the supplied October plan, checking all 19 doctor visits and the import-dialog review, plus tests for heading variations and legacy compatibility.
 - Validation: a local regex sanity check matched the supplied heading, nine visit rows and 19 doctor occurrences; `git diff --check` passed. Flutter/Dart are unavailable in this sandbox, so the actual parser and widget tests still need to run locally.
+
+### Import visits without requiring headings
+
+- Reworked tour-plan import to extract dates and doctors from visit rows without requiring a month/year heading or a city heading. Existing optional TVM/Thrissur labels still provide context; rows with no identifiable location remain unresolved instead of being discarded.
+- Added an intermediate import step that asks for a missing/ambiguous year or month and a location for each unresolved doctor visit. Unknown places can use a user-entered From/To route and optional return. Existing review and explicit replacement confirmation remain in place.
+- Preserve per-row dates, detect invalid calendar dates instead of rolling them forward, and avoid inheriting a previous city across an unknown location section. Added parser and widget tests for missing headings, per-visit choices, custom locations, mixed dates and the earlier October plan.
+- Validation: Dart syntax parsed with tree-sitter; Python regex sanity check matched all 19 doctor occurrences in the supplied example; `git diff --check` passed. Flutter/Dart and a device are unavailable in this sandbox, so the actual tests, analyzer, import UI and sync require local verification.
