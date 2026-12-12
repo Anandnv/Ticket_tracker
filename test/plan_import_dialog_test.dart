@@ -141,7 +141,7 @@ Visit #1: 13 - Dr. Anand
     // The dropdown menu is scrollable and may not build December until it is
     // brought into view (depending on the test window and Flutter version).
     await tester.scrollUntilVisible(
-      find.text('December').last,
+      find.text('December'),
       200,
       scrollable: find.byType(Scrollable).last,
     );

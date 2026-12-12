@@ -334,3 +334,4 @@ This file tracks changes made on each commit/push/PR for this repository.
 
 - Scroll the month dropdown to December before selecting it in the import widget test, so the test does not assume an off-screen dropdown item has already been built.
 - Flutter/Dart are unavailable in this sandbox; the widget test and full suite require CI or local verification.
+- Follow-up: use an unrestricted finder while scrolling, since `.last` itself can throw when December has not yet been built.
