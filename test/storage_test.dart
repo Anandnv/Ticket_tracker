@@ -10,11 +10,24 @@ void main() {
       SharedPreferences.setMockInitialValues({});
     });
 
-    test('fresh load returns demo data', () async {
+    test('fresh load is empty without saving over existing data', () async {
       final storage = AppStorage();
       final result = await storage.load();
       expect(result.status, LoadStatus.fresh);
-      expect(result.state.visits, isNotEmpty);
+      expect(result.state.visits, isEmpty);
+      expect(result.state.booked, isEmpty);
+      expect(result.state.dateOverrides, isEmpty);
+      expect((await SharedPreferences.getInstance()).getString(kStorageKey), isNull);
+    });
+
+    test('explicit empty state remains empty after restart', () async {
+      final storage = AppStorage();
+      await storage.save(const AppState.empty());
+      final result = await storage.load();
+      expect(result.status, LoadStatus.loaded);
+      expect(result.state.visits, isEmpty);
+      expect(result.state.booked, isEmpty);
+      expect(result.state.dateOverrides, isEmpty);
     });
 
     test('save then load round-trips state', () async {
@@ -37,7 +50,7 @@ void main() {
       expect(loaded.state.dateOverrides['Suhail|TIR-TCR|2026-12-03'], '2026-12-02');
     });
 
-    test('corrupt data does not fall back to demo data', () async {
+    test('corrupt data remains available for recovery', () async {
       SharedPreferences.setMockInitialValues({kStorageKey: '{not-json'});
       final storage = AppStorage();
       final result = await storage.load();

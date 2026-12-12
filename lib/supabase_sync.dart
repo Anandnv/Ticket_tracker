@@ -25,6 +25,20 @@ List<CampVisit> decodeWorkspaceVisits(Object? raw) {
   return visits;
 }
 
+/// An existing empty shared row is a real plan, not a missing workspace.
+/// When this device has local data, ask before replacing it with that empty row.
+enum RemotePlanDecision { noSharedState, applyShared, confirmEmptyShared }
+
+RemotePlanDecision decideRemotePlan(AppState? remote, AppState local) {
+  if (remote == null) return RemotePlanDecision.noSharedState;
+  bool hasData(AppState state) => state.visits.isNotEmpty ||
+      state.booked.isNotEmpty || state.dateOverrides.isNotEmpty;
+  if (!hasData(remote) && hasData(local)) {
+    return RemotePlanDecision.confirmEmptyShared;
+  }
+  return RemotePlanDecision.applyShared;
+}
+
 class SyncResult {
   const SyncResult({required this.ok, this.message, this.state});
 

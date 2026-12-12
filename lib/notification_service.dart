@@ -483,7 +483,8 @@ class NotificationService {
     final payload = <String, dynamic>{
       for (final entry in reminders.entries) entry.key: entry.value.toJson(),
     };
-    await prefs.setString(_kTicketReminders, _encodeJson(payload));
+    final saved = await prefs.setString(_kTicketReminders, _encodeJson(payload));
+    if (!saved) throw StateError('Could not save ticket reminders on this device.');
   }
 
   String _encodeJson(Object value) => const JsonEncoder().convert(value);
@@ -549,14 +550,19 @@ class NotificationService {
     }
   }
 
-  Future<void> cancelTicketReminder(String legId) async {
-    if (!_available) return;
+  Future<void> cancelTicketReminder(String legId, {bool strict = false}) async {
+    if (!_available && strict) await initialize();
+    if (!_available) {
+      if (strict) throw StateError('Notifications are unavailable.');
+      return;
+    }
     try {
       final id = _ticketNotificationId(legId);
       await _plugin.cancel(id);
       await _plugin.cancel(id + _snoozeOffset);
     } catch (_) {
-      // Ignore.
+      if (strict) rethrow;
+      // Other refreshes are best effort.
     }
   }
 

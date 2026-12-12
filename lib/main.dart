@@ -109,11 +109,11 @@ class _TravelHomeState extends State<TravelHome> {
   Map<String, bool> _booked = {};
   Map<String, String> _dateOverrides = {};
   bool _loading = true;
+  bool _clearingPlan = false;
   bool _pendingOnly = false;
   String _doctorFilter = 'All';
   String? _loadError;
   String? _rawCorruptBackup;
-  bool _usedDemoData = false;
 
   // Sync state
   bool _syncing = false;
@@ -158,7 +158,7 @@ class _TravelHomeState extends State<TravelHome> {
       _booked = {...result.state.booked};
       _dateOverrides = {...result.state.dateOverrides};
       _loading = false;
-      _usedDemoData = result.status == LoadStatus.fresh;
+
       if (result.status == LoadStatus.corrupt) {
         _loadError = result.error;
         _rawCorruptBackup = result.rawBackup;
@@ -281,21 +281,28 @@ class _TravelHomeState extends State<TravelHome> {
           : 'Cloud sync not configured';
     }
 
-    await _refreshReminderSchedule();
-    await _refreshTicketReminders();
+    if (_loadError == null) {
+      await _refreshReminderSchedule();
+      await _refreshTicketReminders();
+    }
     if (mounted) setState(() {});
   }
 
   void _subscribeRealtime() {
     _sync.subscribe((remote) async {
-      if (!mounted || _applyingRemote) return;
+      if (!mounted || _applyingRemote || _syncing || _loadError != null) return;
+      if (decideRemotePlan(remote, _state) == RemotePlanDecision.confirmEmptyShared) {
+        // Re-fetch before asking: the realtime event may already be stale.
+        await _pullRemote(showFeedback: false);
+        return;
+      }
       _applyingRemote = true;
       try {
         setState(() {
           _visits = [...remote.visits]..sort(_compareVisits);
           _booked = {...remote.booked};
           _dateOverrides = {...remote.dateOverrides};
-          _usedDemoData = false;
+
           _lastSyncedAt = DateTime.now();
           _syncStatus = 'Synced';
         });
@@ -341,7 +348,15 @@ class _TravelHomeState extends State<TravelHome> {
   }
 
   Future<void> _pullRemote({bool showFeedback = true}) async {
-    if (!_isSignedIn) return;
+    if (!_isSignedIn || _syncing) return;
+    if (_loadError != null) {
+      if (showFeedback && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Recover or back up unreadable local data before syncing.')),
+        );
+      }
+      return;
+    }
     setState(() => _syncing = true);
     final result = await _sync.fetchWorkspaceState();
     if (!mounted) return;
@@ -360,31 +375,64 @@ class _TravelHomeState extends State<TravelHome> {
     }
 
     final remote = result.state;
-    if (remote == null || (remote.visits.isEmpty && remote.booked.isEmpty && remote.dateOverrides.isEmpty)) {
-      // No remote state yet: push local state if it looks real.
-      if (_visits.isNotEmpty) {
-        await _pushRemote(showFeedback: false);
-      }
+    final decision = decideRemotePlan(remote, _state);
+    if (decision == RemotePlanDecision.noSharedState) {
+      // Only a missing row is uninitialized. A saved empty row may be an
+      // intentional reset and must never be silently replaced by old data.
+      final hasLocalData = _visits.isNotEmpty || _booked.isNotEmpty || _dateOverrides.isNotEmpty;
+      final push = hasLocalData ? await _sync.pushWorkspaceState(_state) : null;
+      if (!mounted) return;
       setState(() {
         _syncing = false;
-        _syncStatus = 'Signed in';
-        _lastSyncedAt = DateTime.now();
+        _syncStatus = push == null ? 'Signed in' : (push.ok ? 'Synced' : 'Sync error');
+        if (push?.ok == true) _lastSyncedAt = DateTime.now();
       });
-      if (showFeedback && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('No shared plan found in cloud yet. Local plan kept.')),
-        );
+      if (showFeedback) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(push == null
+              ? 'No shared plan found yet. Local plan kept.'
+              : (push.ok ? 'Local plan saved to the shared workspace.' : (push.message ?? 'Sync failed.'))),
+        ));
       }
       return;
     }
 
+    if (decision == RemotePlanDecision.confirmEmptyShared) {
+      final useShared = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Shared plan is empty'),
+          content: const Text(
+            'The shared workspace is empty, but this device has a local plan. '
+            'Using the shared plan will remove local visits and ticket status. '
+            'Keeping the local plan does not restore it to the cloud now; a later '
+            'local edit may replace the shared plan. Copy a backup first if needed.',
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Keep local plan')),
+            FilledButton.tonal(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Use empty shared plan')),
+          ],
+        ),
+      );
+      if (!mounted) return;
+      if (useShared != true) {
+        setState(() {
+          _syncing = false;
+          _syncStatus = 'Local plan kept (not synced)';
+        });
+        return;
+      }
+    }
+
+    // The no-shared-state branch has already returned.
+    final shared = remote!;
     _applyingRemote = true;
     try {
       setState(() {
-        _visits = [...remote.visits]..sort(_compareVisits);
-        _booked = {...remote.booked};
-        _dateOverrides = {...remote.dateOverrides};
-        _usedDemoData = false;
+        _visits = [...shared.visits]..sort(_compareVisits);
+        _booked = {...shared.booked};
+        _dateOverrides = {...shared.dateOverrides};
+
         _syncing = false;
         _syncStatus = 'Synced';
         _lastSyncedAt = DateTime.now();
@@ -612,7 +660,7 @@ class _TravelHomeState extends State<TravelHome> {
     }
   }
 
-  Future<void> _refreshTicketReminders() async {
+  Future<bool> _refreshTicketReminders() async {
     try {
       final validIds = _legs.map((l) => l.id).toSet();
       for (final leg in _legs) {
@@ -635,21 +683,23 @@ class _TravelHomeState extends State<TravelHome> {
       final staleIds = _ticketReminders.keys.where((id) => !validIds.contains(id)).toList();
       if (staleIds.isNotEmpty) {
         for (final id in staleIds) {
-          await NotificationService.instance.cancelTicketReminder(id);
+          await NotificationService.instance.cancelTicketReminder(id, strict: true);
         }
         final next = Map<String, TicketReminder>.from(_ticketReminders);
         for (final id in staleIds) {
           next.remove(id);
         }
+        await NotificationService.instance.saveTicketReminders(next);
         if (mounted) {
           setState(() => _ticketReminders = next);
         } else {
           _ticketReminders = next;
         }
-        await NotificationService.instance.saveTicketReminders(_ticketReminders);
       }
+      return true;
     } catch (error) {
       debugPrint('Ticket reminder refresh failed: $error');
+      return false;
     }
   }
 
@@ -947,7 +997,6 @@ class _TravelHomeState extends State<TravelHome> {
       next.add(result);
       _visits = next..sort(_compareVisits);
       _reconcileAfterVisitChange();
-      _usedDemoData = false;
     });
     await _save();
   }
@@ -987,7 +1036,6 @@ class _TravelHomeState extends State<TravelHome> {
     setState(() {
       _visits.remove(visit);
       _reconcileAfterVisitChange();
-      _usedDemoData = false;
     });
     await _save();
   }
@@ -1113,7 +1161,7 @@ class _TravelHomeState extends State<TravelHome> {
       _visits = combined..sort(_compareVisits);
       _booked = reconciled.booked;
       _dateOverrides = reconciled.dateOverrides;
-      _usedDemoData = false;
+
       _tab = 0;
       _doctorFilter = 'All';
     });
@@ -1140,7 +1188,9 @@ class _TravelHomeState extends State<TravelHome> {
     buffer.writeln('Pending: ${pending.length} / ${_legs.length}');
     buffer.writeln('');
 
-    if (pending.isEmpty) {
+    if (_legs.isEmpty) {
+      buffer.writeln('No tickets yet.');
+    } else if (pending.isEmpty) {
       buffer.writeln('All tickets are booked.');
     } else {
       String? lastDoctor;
@@ -1228,7 +1278,7 @@ class _TravelHomeState extends State<TravelHome> {
         _visits = [...restored.visits]..sort(_compareVisits);
         _booked = {...restored.booked};
         _dateOverrides = {...restored.dateOverrides};
-        _usedDemoData = false;
+
         _loadError = null;
         _rawCorruptBackup = null;
         _doctorFilter = 'All';
@@ -1247,50 +1297,101 @@ class _TravelHomeState extends State<TravelHome> {
     }
   }
 
-  Future<void> _resetToDemo() async {
+  Future<void> _clearPlan() async {
+    if (_syncing) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Wait for cloud sync to finish before clearing the plan.')),
+      );
+      return;
+    }
+    final signedIn = _isSignedIn;
     final confirm = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Reset to demo data?'),
-        content: const Text(
-          'This replaces the current plan, booking marks, and date overrides with the built-in December 2026 demo plan. Consider copying a backup first.',
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Clear the current plan?'),
+        content: SingleChildScrollView(
+          child: Text(
+            'This clears visits, booking marks and travel-date changes on this device, '
+            'and attempts to cancel its ticket reminders. Daily reminder settings stay unchanged.\n\n'
+            '${signedIn ? 'You are signed in: the shared cloud plan will also be cleared. Other updated devices will ask before replacing a local plan. An internet connection is required.' : 'You are not signed in: any cloud plan will NOT be cleared and may return when you sign in.'}\n\n'
+            '${_rawCorruptBackup != null ? 'Copy the raw corrupted data first if you need to recover it.\n\n' : ''}'
+            'This cannot be undone unless you have a backup. Consider copying a backup first.',
+          ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
           FilledButton.tonal(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Reset to demo'),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Clear plan'),
           ),
         ],
       ),
     );
-    if (confirm != true) return;
-    final demo = demoDecemberVisits();
-    setState(() {
-      _visits = [...demo]..sort(_compareVisits);
-      _booked = {};
-      _dateOverrides = {};
-      _usedDemoData = true;
-      _loadError = null;
-      _rawCorruptBackup = null;
-      _doctorFilter = 'All';
-      _tab = 0;
-    });
-    await _save();
-  }
+    if (!mounted || confirm != true) return;
+    if (_syncing || _isSignedIn != signedIn) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Sync status changed. Please review and confirm again.')),
+      );
+      return;
+    }
 
-  Future<void> _startEmpty() async {
+    const empty = AppState.empty();
+    var cloudCleared = false;
+    _applyingRemote = true;
     setState(() {
-      _visits = [];
-      _booked = {};
-      _dateOverrides = {};
-      _usedDemoData = false;
-      _loadError = null;
-      _rawCorruptBackup = null;
-      _doctorFilter = 'All';
-      _tab = 0;
+      _syncing = true;
+      _clearingPlan = true;
     });
-    await _save();
+    try {
+      if (signedIn) {
+        final result = await _sync.pushWorkspaceState(empty);
+        if (!result.ok) {
+          throw StateError(result.message ?? 'Cloud reset failed.');
+        }
+        cloudCleared = true;
+      }
+      // Persist an empty state rather than deleting the key: a later launch
+      // must not treat this as an uninitialized plan.
+      await _storage.save(empty);
+      if (!mounted) return;
+      setState(() {
+        _visits = [];
+        _booked = {};
+        _dateOverrides = {};
+        _loadError = null;
+        _rawCorruptBackup = null;
+        _doctorFilter = 'All';
+        _pendingOnly = false;
+        _tab = 0;
+        _syncStatus = signedIn ? 'Synced' : _syncStatus;
+        if (signedIn) _lastSyncedAt = DateTime.now();
+      });
+      await _refreshReminderSchedule();
+      final remindersCleared = await _refreshTicketReminders();
+      if (!mounted) return;
+      final message = signedIn
+          ? 'Plan cleared on this device and in the shared workspace.'
+          : 'Plan cleared on this device. Any cloud plan was not changed.';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(remindersCleared
+            ? message
+            : '$message Some ticket reminders could not be cancelled; reopen the app to retry.'),
+      ));
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _syncStatus = signedIn ? 'Sync error' : _syncStatus);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(cloudCleared
+            ? 'The cloud was cleared, but this device could not finish clearing: $error'
+            : 'Could not finish clearing. Existing local data was kept. If signed in, check the shared workspace before retrying: $error'),
+      ));
+    } finally {
+      _applyingRemote = false;
+      if (mounted) setState(() {
+        _syncing = false;
+        _clearingPlan = false;
+      });
+    }
   }
 
   Future<void> _copyRawCorruptBackup() async {
@@ -1457,11 +1558,11 @@ class _TravelHomeState extends State<TravelHome> {
             ),
             ListTile(
               leading: const Icon(Icons.restart_alt),
-              title: const Text('Reset to demo data'),
-              subtitle: const Text('Load the built-in December 2026 sample plan'),
+              title: const Text('Clear plan'),
+              subtitle: const Text('Remove visits, ticket status and travel-date changes'),
               onTap: () {
                 Navigator.pop(context);
-                _resetToDemo();
+                _clearPlan();
               },
             ),
             if (_rawCorruptBackup != null)
@@ -1482,7 +1583,7 @@ class _TravelHomeState extends State<TravelHome> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) {
+    if (_loading || _clearingPlan) {
       return const _LoadingScreen();
     }
     final title = ['Overview', 'Ticket checklist', 'Tour plan', 'Travel plan'][_tab];
@@ -1692,7 +1793,6 @@ class _TravelHomeState extends State<TravelHome> {
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
       children: [
         if (_loadError != null) _corruptDataBanner(),
-        if (_usedDemoData) _demoBanner(),
         Container(
           padding: const EdgeInsets.all(20),
           decoration: BoxDecoration(
@@ -1806,11 +1906,17 @@ class _TravelHomeState extends State<TravelHome> {
           ],
         ),
         if (upcoming.isEmpty)
-          const _EmptyState(
-            icon: Icons.celebration_outlined,
-            title: 'All tickets booked',
-            subtitle: 'Nothing is waiting for a booking right now.',
-          )
+          _legs.isEmpty
+              ? const _EmptyState(
+                  icon: Icons.train_outlined,
+                  title: 'No tickets yet',
+                  subtitle: 'Import a plan or add a visit to get started.',
+                )
+              : const _EmptyState(
+                  icon: Icons.celebration_outlined,
+                  title: 'All tickets booked',
+                  subtitle: 'Nothing is waiting for a booking right now.',
+                )
         else
           ...upcoming.map((leg) => _ticketCard(leg, compact: true)),
         const SizedBox(height: 12),
@@ -1844,36 +1950,6 @@ class _TravelHomeState extends State<TravelHome> {
           ),
         ),
       ],
-    );
-  }
-
-  Widget _demoBanner() {
-    return Card(
-      color: const Color(0xffeef8f7),
-      margin: const EdgeInsets.only(bottom: 12),
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Icon(Icons.auto_awesome, color: Color(0xff0d8178), size: 20),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('Sample demo data loaded', style: TextStyle(fontWeight: FontWeight.w700)),
-                  const SizedBox(height: 2),
-                  Text(
-                    'This is the built-in December 2026 sample plan. Import a real tour plan when ready.',
-                    style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade700),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 
@@ -1927,13 +2003,8 @@ class _TravelHomeState extends State<TravelHome> {
                   icon: const Icon(Icons.restore_outlined, size: 16),
                   label: const Text('Restore backup'),
                 ),
-                FilledButton.tonalIcon(
-                  onPressed: _resetToDemo,
-                  icon: const Icon(Icons.restart_alt, size: 16),
-                  label: const Text('Load demo'),
-                ),
                 TextButton(
-                  onPressed: _startEmpty,
+                  onPressed: _clearPlan,
                   child: const Text('Start empty'),
                 ),
               ],
