@@ -316,3 +316,9 @@ This file tracks changes made on each commit/push/PR for this repository.
 
 - Applied the same targeted `deprecated_member_use` suppression already used in `main.dart` to the two dialog files and their widget tests. This retains compatibility with the existing Flutter SDK and dependencies; it does not migrate the app to `material_ui`.
 - Validation: `git diff --check` passed. Flutter is not installed in this sandbox, so `flutter analyze` and tests must be run locally.
+
+### Accept plural monthly visit headings
+
+- Extended tour-plan parsing to accept both singular and plural headings, with or without a colon, including `VISITS : OCTOBER 2026`. Short invalid month names now produce a readable format error instead of a range error.
+- Added a regression fixture based on the supplied October plan, checking all 19 doctor visits and the import-dialog review, plus tests for heading variations and legacy compatibility.
+- Validation: a local regex sanity check matched the supplied heading, nine visit rows and 19 doctor occurrences; `git diff --check` passed. Flutter/Dart are unavailable in this sandbox, so the actual parser and widget tests still need to run locally.

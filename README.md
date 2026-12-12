@@ -14,7 +14,7 @@ Core workflow, Supabase sync, local reminders, and per-ticket reminders are impl
 
 ### Tour plan & visits
 - Preloaded December 2026 sample plan for quick review.
-- Import monthly tour plan text (paste text), parse doctor visits, and review parsed visits before applying.
+- Import monthly tour plan text (paste text), parse doctor visits, and review parsed visits before applying. Headings such as `VISIT DECEMBER 2026` and `VISITS : OCTOBER 2026` are supported.
 - Add, edit, and delete visits manually. Enter a doctor, visit date, From location and To / visiting place; choose whether to add a return ticket.
 - Manual visits create the entered one-way route plus an optional return. The return date defaults to the visit date and can be changed on the ticket. Manual routes remain separate from automatically generated imported routes.
 - Duplicate-visit detection and parser warnings (unparsed lines / conflicts) during import.

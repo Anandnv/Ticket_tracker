@@ -24,13 +24,14 @@ class PlanParseResult {
 /// Returns a [PlanParseResult] with normalized, deduped visits and any warnings
 /// about lines that could not be understood.
 PlanParseResult parseTourPlanDetailed(String text) {
-  final monthMatch = RegExp(
-    r'VISIT\s+([A-Za-z]+)\s+(20\d{2})',
+  final monthHeading = RegExp(
+    r'\bvisits?\b\s*:?\s*([A-Za-z]+)\s+(20\d{2})\b',
     caseSensitive: false,
-  ).firstMatch(text);
+  );
+  final monthMatch = monthHeading.firstMatch(text);
   if (monthMatch == null) {
     throw const FormatException(
-      'Could not find a heading like “VISIT DECEMBER 2026”.',
+      'Could not find a heading like “VISIT DECEMBER 2026” or “VISITS : OCTOBER 2026”.',
     );
   }
 
@@ -53,7 +54,6 @@ PlanParseResult parseTourPlanDetailed(String text) {
     caseSensitive: false,
   );
   final visitMarker = RegExp(r'^\s*visit\b', caseSensitive: false);
-  final monthHeading = RegExp(r'visit\s+[a-z]+\s+20\d{2}', caseSensitive: false);
 
   for (final rawLine in text.split(RegExp(r'\r?\n'))) {
     final line = rawLine.trim();
@@ -157,6 +157,7 @@ PlanParseResult parseTourPlanDetailed(String text) {
 List<CampVisit> parseTourPlan(String text) => parseTourPlanDetailed(text).visits;
 
 int _monthNumber(String value) {
+  if (value.length < 3) throw FormatException('Unknown month: $value');
   final month = value.toLowerCase().substring(0, 3);
   const months = {
     'jan': 1,

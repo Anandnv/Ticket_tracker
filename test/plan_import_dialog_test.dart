@@ -3,6 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:karunya_camp_travel/plan_import_dialog.dart';
 import 'package:karunya_camp_travel/plan_parser.dart';
 
+import 'fixtures/october_plan.dart';
+
 void main() {
   Widget testApp() => MaterialApp(
         home: Scaffold(
@@ -64,6 +66,19 @@ Visit #1: December 3 (Thursday) - Dr. Suhail
     expect(tester.takeException(), isNull);
     await tester.tap(find.text('Close review'));
     await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the supplied October plan opens the 19-visit review',
+      (tester) async {
+    await tester.pumpWidget(testApp());
+    await tester.tap(find.text('Open import'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), octoberPlan);
+    await tester.tap(find.text('Review import'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Review 19 doctor visits'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
