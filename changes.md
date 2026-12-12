@@ -329,3 +329,8 @@ This file tracks changes made on each commit/push/PR for this repository.
 - Added an intermediate import step that asks for a missing/ambiguous year or month and a location for each unresolved doctor visit. Unknown places can use a user-entered From/To route and optional return. Existing review and explicit replacement confirmation remain in place.
 - Preserve per-row dates, detect invalid calendar dates instead of rolling them forward, and avoid inheriting a previous city across an unknown location section. Added parser and widget tests for missing headings, per-visit choices, custom locations, mixed dates and the earlier October plan.
 - Validation: Dart syntax parsed with tree-sitter; Python regex sanity check matched all 19 doctor occurrences in the supplied example; `git diff --check` passed. Flutter/Dart and a device are unavailable in this sandbox, so the actual tests, analyzer, import UI and sync require local verification.
+
+### Fix month-selection widget test
+
+- Scroll the month dropdown to December before selecting it in the import widget test, so the test does not assume an off-screen dropdown item has already been built.
+- Flutter/Dart are unavailable in this sandbox; the widget test and full suite require CI or local verification.
