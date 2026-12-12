@@ -76,10 +76,10 @@ class AppState {
     for (final entry in raw.entries) {
       final key = _normalizeLegIdKey(entry.key.toString());
       final value = entry.value;
-      if (value is String && DateTime.tryParse(value) != null) {
+      if (value is String) {
         // Store as date-only ISO (YYYY-MM-DD) for stability.
-        final dt = DateTime.tryParse(value);
-        if (dt != null) out[key] = dateKey(dateOnly(dt));
+        final dt = parseCalendarDate(value);
+        if (dt != null) out[key] = dateKey(dt);
       }
     }
     return out;

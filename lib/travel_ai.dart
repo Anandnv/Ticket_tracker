@@ -39,6 +39,7 @@ class AiUnderstanding {
     _keys(data, {'campaigns', 'warnings'}, {'campaigns', 'warnings'});
     final campaigns = _list(data['campaigns'], 'campaigns');
     final warnings = _strings(data['warnings'], 'warnings');
+    if (warnings.length > 100) throw const FormatException('AI returned too many warnings.');
     if (campaigns.isEmpty || campaigns.length > 200) throw const FormatException('AI returned no campaigns or too many campaigns.');
     final parsed = <AiCampaign>[];
     for (final value in campaigns) {
@@ -54,7 +55,9 @@ class AiUnderstanding {
       if (review is! bool) throw const FormatException('AI returned an invalid review flag.');
       final matches = <AiDoctorMatch>[];
       if (item['doctorMatches'] != null) {
-        for (final match in _list(item['doctorMatches'], 'doctorMatches')) {
+        final matchesRaw = _list(item['doctorMatches'], 'doctorMatches');
+        if (matchesRaw.length > 30) throw const FormatException('AI returned too many doctor matches.');
+        for (final match in matchesRaw) {
           final m = _object(match);
           _keys(m, {'name', 'doctorId'}, {'name', 'doctorId'});
           matches.add(AiDoctorMatch(name: _string(m['name'], 'name', max: 100), doctorId: _string(m['doctorId'], 'doctorId', max: 100)));
@@ -133,11 +136,13 @@ class HybridImportService {
     final entries = <PlanImportEntry>[];
     for (final entry in draft.entries) {
       final doctor = doctors.isEmpty ? null : doctorResolver.resolve(entry.doctor);
-      final location = entry.originalLocation == null ? null : locationResolver.resolve(entry.originalLocation!);
+      final location = entry.locationResolution ?? (entry.originalLocation == null ? null : locationResolver.resolve(entry.originalLocation!));
       final city = entry.city ?? (location?.stationCode == 'TCR' ? CampCity.thrissur : (location?.stationCode == 'TVC' ? CampCity.trivandrum : null));
-      entries.add(PlanImportEntry(doctor: doctor?.doctor?.name ?? entry.doctor, day: entry.day, month: entry.month, year: entry.year, city: city,
-          doctorId: doctor?.doctor?.id ?? entry.doctorId, doctorNeedsReview: doctor != null && doctor.doctor == null,
-          originalLocation: entry.originalLocation, locationResolution: location, dateNeedsReview: entry.dateNeedsReview));
+      final explicit = entry.doctorId == null ? null : doctors.where((d) => d.id == entry.doctorId).firstOrNull;
+      final chosen = explicit ?? doctor?.doctor;
+      entries.add(PlanImportEntry(doctor: chosen?.name ?? entry.doctor, day: entry.day, month: entry.month, year: entry.year, city: city,
+          doctorId: chosen?.id ?? entry.doctorId, doctorNeedsReview: entry.doctorId == null && (entry.doctorNeedsReview || (doctor != null && doctor.doctor == null)),
+          originalLocation: entry.originalLocation, locationResolution: location, dateNeedsReview: entry.dateNeedsReview, sourceWeekday: entry.sourceWeekday));
     }
     return PlanImportDraft(entries: entries, warnings: draft.warnings);
   }
@@ -169,7 +174,7 @@ class HybridImportService {
         final city = location.stationCode == 'TCR' ? CampCity.thrissur : (location.stationCode == 'TVC' ? CampCity.trivandrum : null);
         entries.add(PlanImportEntry(doctor: doctor.doctor?.name ?? normalizeDoctorName(name), day: date.day, month: date.month, year: date.year,
             city: city, doctorId: doctor.doctor?.id, doctorNeedsReview: doctor.doctor == null,
-            originalLocation: campaign.originalLocation, locationResolution: location, dateNeedsReview: !dateVerified));
+            originalLocation: campaign.originalLocation, locationResolution: location, dateNeedsReview: !dateVerified, sourceWeekday: weekdayForDate(text, campaign.date, campaign.dateText)));
       }
     }
     return PlanImportDraft(entries: entries, warnings: warnings);
@@ -226,7 +231,7 @@ class AiReviewService {
     if (running != null) return running;
     final future = _review(key, plan, validation);
     _inFlight[key] = future;
-    return future.whenComplete(() => _inFlight.remove(key));
+    return future.whenComplete(() { _inFlight.remove(key); });
   }
 
   Future<AiReviewResult> _review(String key, TravelPlan plan, TravelValidation validation) async {
@@ -245,7 +250,7 @@ class AiReviewService {
           issues.add(const AiIssue(type: 'invalid_ai_reference', description: 'AI referenced an unknown doctor ID; the suggestion was ignored.', suggestedAction: 'Review the confirmed doctor assignments.', severity: 'medium'));
         } else { issues.add(issue); }
       }
-      final safe = AiReview(status: result.status, issues: issues);
+      final safe = AiReview(status: issues.isNotEmpty && result.status == 'passed' ? 'warning' : (issues.isEmpty && result.status == 'error' ? 'warning' : result.status), issues: issues);
       try { await cache.put(key, safe); } catch (_) { /* The successful response is still valid without cache. */ }
       return AiReviewResult(status: 'completed', review: safe);
     } catch (_) {
@@ -258,7 +263,8 @@ String reviewFingerprint(TravelPlan plan, TravelValidation validation) {
   final campaigns = [...plan.campaigns]..sort((a, b) => a.id.compareTo(b.id));
   final journeys = [...plan.journeys]..sort((a, b) => a.id.compareTo(b.id));
   final groups = [...plan.groups]..sort((a, b) => a.id.compareTo(b.id));
-  final data = {'version': routingVersion, 'campaigns': campaigns.map((c) => c.toJson()).toList(),
+  final excluded = [...plan.excluded]..sort((a, b) => a.id.compareTo(b.id));
+  final data = {'version': routingVersion, 'campaigns': campaigns.map((c) => c.toJson()).toList(), 'excluded': excluded.map((c) => c.toJson()).toList(),
     'journeys': journeys.map((j) => j.toJson()).toList(), 'groups': groups.map((g) => g.toJson()).toList(),
     'validation': {'status': validation.label, 'missing': validation.missingJourneys, 'duplicates': validation.duplicateJourneys,
       'conflicts': validation.schedulingConflicts, 'unresolved': validation.unresolvedLocations,
@@ -279,18 +285,18 @@ Map<String, dynamic> anonymizedReviewPayload(TravelPlan plan, TravelValidation v
     'version': routingVersion,
     'doctorIds': mapping.values.toList(),
     'campaigns': plan.campaigns.map((c) => {'id': campaignMap[c.id], 'doctorId': mapping[c.doctorId], 'date': dateKey(c.date),
-      'location': c.location, 'originalLocation': c.originalLocation, 'stationCode': c.stationCode,
-      'status': c.status.name, 'manual': c.manual, if (c.manual) 'from': c.from, if (c.manual) 'includeReturn': c.includeReturn}).toList(),
-    'journeys': plan.journeys.map((j) => {'id': journeyMap[j.id], 'doctorId': mapping[j.doctorId], 'from': j.from, 'to': j.to,
+      'location': safeLocationForAi(c.location), 'originalLocation': safeLocationForAi(c.originalLocation), 'stationCode': c.stationCode,
+      'status': c.status.name, 'manual': c.manual, if (c.manual && c.from != null) 'from': safeLocationForAi(c.from!), if (c.manual) 'includeReturn': c.includeReturn}).toList(),
+    'journeys': plan.journeys.map((j) => {'id': journeyMap[j.id], 'doctorId': mapping[j.doctorId], 'from': safeLocationForAi(j.from), 'to': safeLocationForAi(j.to),
       'date': dateKey(j.date), 'weekday': j.computedWeekday, 'kind': j.kind, 'campaignIds': j.campaignIds.map((id) => campaignMap[id]).toList()}).toList(),
-    'groups': plan.groups.map((g) => {'id': groupMap[g.id], 'from': g.from, 'to': g.to, 'date': dateKey(g.date),
+    'groups': plan.groups.map((g) => {'id': groupMap[g.id], 'from': safeLocationForAi(g.from), 'to': safeLocationForAi(g.to), 'date': dateKey(g.date),
       'doctorIds': g.doctorIds.map((id) => mapping[id]).toList(), 'journeyIds': g.journeyIds.map((id) => journeyMap[id]).toList(), 'roundTrip': g.roundTrip,
       if (g.returnDate != null) 'returnDate': dateKey(g.returnDate!)}).toList(),
     'validation': {'status': validation.label, 'missingJourneys': validation.missingJourneys, 'duplicateJourneys': validation.duplicateJourneys,
       'schedulingConflicts': validation.schedulingConflicts, 'unresolvedLocations': validation.unresolvedLocations,
       'issues': validation.issues.map((i) => {'type': i.type, if (i.doctorId != null) 'doctorId': mapping[i.doctorId], if (i.date != null) 'date': i.date}).toList()},
     'rules': ['Home station TIR', 'Standalone TCR: separate outbound and return', 'Standalone TVC: combined round trip',
-      'Consecutive verified Kerala campaigns connect directly; no unnecessary return', 'Outside and unknown names are preserved', 'Only Dubai is excluded', 'Group identical shared journeys without changing individual requirements'],
+      'Consecutive verified Kerala campaigns connect directly; no unnecessary return', 'Consecutive TCR to TVC or TVC to TCR is direct', 'Outside and unknown names are preserved', 'Only Dubai is excluded', 'Group identical shared journeys without changing individual requirements'],
   };
 }
 
@@ -306,6 +312,8 @@ Set<String> datesInText(String text) {
   final years = RegExp(r'\b20\d{2}\b').allMatches(text).map((m) => int.parse(m.group(0)!)).toSet();
   for (final m in RegExp(r'\b(\d{1,2})[/-](\d{1,2})[/-](\d{2})\b').allMatches(text)) { years.add(2000 + int.parse(m.group(3)!)); }
   final globalYear = years.length == 1 ? years.single : null;
+  final monthWords = RegExp(r'\b(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\b', caseSensitive: false).allMatches(text).map((m) => m.group(1)!.toLowerCase().substring(0, 3)).toSet();
+  final globalMonth = monthWords.length == 1 ? months.indexWhere((m) => m.startsWith(monthWords.single)) + 1 : null;
   final found = <String>{};
   void add(int? year, int month, int day) {
     if (year == null || month < 1 || month > 12 || day < 1 || day > 31) return;
@@ -326,7 +334,33 @@ Set<String> datesInText(String text) {
   for (final m in RegExp('\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+$names(?:\\s*[,.-]?\\s*(20\\d{2}))?', caseSensitive: false).allMatches(text)) {
     add(m.group(3) == null ? globalYear : int.parse(m.group(3)!), month(m.group(2)!), int.parse(m.group(1)!));
   }
+  if (globalMonth != null && globalYear != null) {
+    for (final line in text.split(RegExp(r'\r?\n'))) {
+      final row = line.replaceFirst(RegExp(r'^\s*visit\s*#?\s*\d+\s*:\s*', caseSensitive: false), '');
+      final day = RegExp(r'^\s*(\d{1,2})(?:st|nd|rd|th)?(?:\s*\([^)]*\))?\s*[-–:]').firstMatch(row);
+      if (day != null) add(globalYear, globalMonth, int.parse(day.group(1)!));
+    }
+  }
   return found;
+}
+
+String? weekdayForDate(String text, String date, [String? dateText]) {
+  final weekday = RegExp(r'\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b', caseSensitive: false);
+  final supplied = weekday.firstMatch(dateText ?? '');
+  if (supplied != null) return supplied.group(1);
+  final lines = text.split(RegExp(r'\r?\n'));
+  final headings = lines.where((line) => !weekday.hasMatch(line) && !RegExp(r'\b\d{1,2}\s*[-/]|\b\d{1,2}\s+(?:january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\b|\b(?:january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\s+\d{1,2}\b', caseSensitive: false).hasMatch(line) && RegExp(r'\b(?:20\d{2}|january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\b', caseSensitive: false).hasMatch(line)).join('\n');
+  for (final line in lines) {
+    final match = weekday.firstMatch(line);
+    if (match == null || !RegExp(r'\d').hasMatch(line)) continue;
+    if (datesInText(line).contains(date) || (headings.isNotEmpty && datesInText('$headings\n$line').contains(date))) return match.group(1);
+  }
+  return null;
+}
+
+String safeLocationForAi(String value) {
+  final safe = sanitizeScheduleText(value);
+  return safe.isEmpty ? '[redacted]' : safe;
 }
 
 String sanitizeScheduleText(String text) {

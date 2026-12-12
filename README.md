@@ -19,7 +19,7 @@ Core workflow, Supabase sync, local reminders, and per-ticket reminders are impl
 - Add, edit, and delete visits manually. Enter a doctor, visit date, From location and To / visiting place; choose whether to add a return ticket.
 - Manual visits create the entered one-way route plus an optional return. The return date defaults to the visit date and can be changed on the ticket. Manual routes remain separate from automatically generated imported routes.
 - Duplicate-visit detection and parser warnings (unparsed lines / conflicts) during import.
-- Import supports rows such as `October 1 2026 TVM - Dr. Tahsin` or `13/12/26 - Dr. Anand`. Each visit needs its date and `Dr.`-prefixed name on the same line. It is a rule-based parser, not free-form understanding: check every visit and warning in the review before replacing a plan.
+- Import supports rows such as `October 1 2026 TVM - Dr. Tahsin` or `13/12/26 - Dr. Anand`. The local parser runs first; an optional authenticated AI interpretation can help with inconsistent WhatsApp formats. Ambiguous doctors, dates and locations require confirmation. Check every visit and warning before replacing a plan.
 - Visit list grouped by date and city.
 
 ### Ticket generation (route engine)
@@ -78,6 +78,10 @@ Core workflow, Supabase sync, local reminders, and per-ticket reminders are impl
   `TIR → TVC`, `TVC → TCR`, `TCR → TIR`
 - Thrissur Dec 3 → Trivandrum Dec 6 (gap > 1 day):  
   `TIR → TCR`, `TCR → TIR`, `TIR → TVC`, `TVC → TIR`
+
+## Hybrid travel planning
+
+The generated travel plan uses deterministic routing and independent validation; AI is advisory and never edits campaign records. The dashboard separates Automatic Validation and AI Review, and offers Generate, Verify, Review Issues, Apply Verified Corrections, Regenerate and Copy All Routes. Confirmed location and doctor aliases can be managed from More actions. See [hybrid travel architecture and setup](docs/hybrid-travel.md).
 
 ## Tech stack
 
@@ -175,7 +179,7 @@ flutter build apk --release
 - No role-based manager/staff permissions yet (authenticated users share workspace).
 - No audit log (who changed what/when) beyond basic timestamps.
 - No automatic train booking / IRCTC / PNR integration.
-- Manual location names are free text and are not checked against a railway-station database.
+- Manual routes remain explicit free text; automatic campaign locations use the bundled Kerala station dataset and confirmed aliases. See [station data](docs/kerala-stations.md) for provenance and limitations.
 - No patient/medical records stored (by design).
 - Supabase project/config should be reviewed for company ownership and production security policies.
 - Full on-device QA and release signing/distribution setup still required.

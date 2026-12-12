@@ -41,6 +41,7 @@ class SupabaseSyncService {
   bool get isReady => SupabaseConfig.isConfigured && _initialized;
 
   SupabaseClient get _client => Supabase.instance.client;
+  SupabaseClient? get authenticatedClient => isReady && isSignedIn ? _client : null;
 
   User? get currentUser {
     if (!isReady) return null;
@@ -199,9 +200,9 @@ class SupabaseSyncService {
       for (final entry in overridesRaw.entries) {
         final value = entry.value;
         if (value is String) {
-          final parsed = DateTime.tryParse(value);
+          final parsed = parseCalendarDate(value);
           if (parsed != null) {
-            dateOverrides[entry.key.toString()] = dateKey(dateOnly(parsed));
+            dateOverrides[entry.key.toString()] = dateKey(parsed);
           }
         }
       }

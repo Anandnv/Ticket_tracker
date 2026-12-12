@@ -13,14 +13,7 @@ String doctorKey(String value) {
   return key.isEmpty ? name : key;
 }
 
-String legacyDoctorId(String name) {
-  final normalized = normalizeDoctorName(name);
-  final slug = normalized.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '-');
-  final clean = slug.replaceAll(RegExp(r'^-+|-+$'), '');
-  if (clean.isNotEmpty) return 'doctor:$clean';
-  final hex = normalized.codeUnits.map((v) => v.toRadixString(16)).join();
-  return 'doctor:x$hex';
-}
+String legacyDoctorId(String name) => visitDoctorIdentity(name);
 
 class DoctorRecord {
   const DoctorRecord({required this.id, required this.name});
@@ -161,6 +154,10 @@ class LocationResolver {
     if (isDubai(original)) {
       return LocationResolution(original: original, location: original, status: CampaignLocationStatus.excluded, source: 'dubai');
     }
+    final code = stationByCode(original);
+    if (code != null) return _verified(original, code, 'station-code');
+    final canonical = stations.where((s) => locationKey(s.name) == locationKey(original)).toList();
+    if (canonical.length == 1) return _verified(original, canonical.single, 'station-name');
     final confirmed = aliases.where((a) => locationKey(a.alias) == locationKey(original)).toList();
     if (confirmed.isNotEmpty) {
       final targets = confirmed.map((a) => '${a.stationCode ?? ''}|${a.location}|${a.status.name}').toSet();
@@ -174,8 +171,6 @@ class LocationResolver {
       }
       return LocationResolution(original: original, location: station?.name ?? alias.location, stationCode: station?.code, status: station != null ? CampaignLocationStatus.verified : alias.status, source: 'confirmed');
     }
-    final code = stationByCode(original);
-    if (code != null) return _verified(original, code, 'station-code');
     final exact = _matches(original);
     final ambiguous = _ambiguous(original);
     if (ambiguous.length > 1) {
@@ -242,10 +237,12 @@ class DoctorResolver {
     final ai = _byId(suggestedId);
     if (ai != null && _close(key, doctorKey(ai.name))) candidates[ai.id] = ai;
     for (final doctor in doctors) {
-      if (_close(key, doctorKey(doctor.name))) candidates[doctor.id] = doctor;
+      final known = doctorKey(doctor.name);
+      final abbreviation = key.length >= 3 && (known.startsWith(key) || (key.startsWith(known) && known.length >= 4));
+      if (_close(key, known) || abbreviation) candidates[doctor.id] = doctor;
     }
     return DoctorResolution(original: original, candidates: candidates.values.toList(), requiresReview: true,
-        source: suggestedId != null && ai == null ? 'invalid-ai-doctor' : (candidates.isEmpty ? 'unmatched' : 'suggestion'));
+        source: suggestedId != null && (ai == null || !_close(key, doctorKey(ai.name))) ? 'invalid-ai-doctor' : (candidates.isEmpty ? 'unmatched' : 'suggestion'));
   }
 
   DoctorRecord? _byId(String? id) {

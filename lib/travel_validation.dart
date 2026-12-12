@@ -77,10 +77,14 @@ class TravelValidator {
       campaignById[campaign.id] = campaign;
       byDoctor.putIfAbsent(campaign.doctorId, () => []).add(campaign);
       if (campaign.unresolved) {
-        issues.add(ValidationIssue(type: 'unresolved_location', message: 'Location "${campaign.originalLocation}" is unresolved; the original name is preserved.', severity: ValidationSeverity.warning, doctorId: campaign.doctorId, date: dateKey(campaign.date)));
+        issues.add(ValidationIssue(type: 'unresolved_location', message: 'Location "${campaign.originalLocation}" has no verified station mapping; the original name is preserved.', severity: ValidationSeverity.warning, doctorId: campaign.doctorId, date: dateKey(campaign.date)));
       }
       if (campaign.status == CampaignLocationStatus.verified && (campaign.stationCode == null || stationByCode(campaign.stationCode) == null)) {
         issues.add(ValidationIssue(type: 'station_code', message: 'A verified Kerala station code is missing or invalid.', doctorId: campaign.doctorId, date: dateKey(campaign.date)));
+      }
+      final originalCode = campaign.source?.stationCode;
+      if (originalCode != null && stationByCode(originalCode) == null) {
+        issues.add(ValidationIssue(type: 'station_code', message: 'An unverified station code was ignored; the original location is preserved.', severity: campaign.source?.locationStatus == CampaignLocationStatus.verified ? ValidationSeverity.error : ValidationSeverity.warning, doctorId: campaign.doctorId, date: dateKey(campaign.date)));
       }
       if (campaign.manual && (campaign.from == null || campaign.from!.isEmpty || campaign.location.isEmpty || campaign.from!.toUpperCase() == campaign.location.toUpperCase())) {
         issues.add(ValidationIssue(type: 'manual_route', message: 'A manual route needs different From and To locations.', doctorId: campaign.doctorId, date: dateKey(campaign.date)));
@@ -119,7 +123,7 @@ class TravelValidator {
         duplicates++;
         issues.add(ValidationIssue(type: 'duplicate_journey', message: 'Duplicate journey ID: ${journey.id}.', doctorId: journey.doctorId, date: dateKey(journey.date), correctable: true));
       } else { actual[journey.id] = journey; }
-      final physicalKey = '${journey.doctorId}|${dateKey(journey.date)}|${journey.from}|${journey.to}|${journey.manual}';
+      final physicalKey = '${journey.doctorId}|${dateKey(journey.date)}|${journey.from.toUpperCase()}|${journey.to.toUpperCase()}|${journey.manual}';
       if (physical.containsKey(physicalKey) && physical[physicalKey]!.id != journey.id) {
         duplicates++;
         issues.add(ValidationIssue(type: 'duplicate_journey', message: 'Duplicate physical journey for the same doctor and date.', doctorId: journey.doctorId, date: dateKey(journey.date), correctable: true));
@@ -166,7 +170,7 @@ class TravelValidator {
         issues.add(ValidationIssue(type: 'travel_date', message: 'Travel date differs from the approved campaign requirement without an override.', doctorId: e.doctor, date: dateKey(e.date), correctable: true));
       }
       if (dateOverrides.containsKey(journey.id)) {
-        final parsed = DateTime.tryParse(dateOverrides[journey.id]!);
+        final parsed = parseCalendarDate(dateOverrides[journey.id]!);
         if (parsed == null || dateKey(journey.date) != dateKey(parsed)) {
           issues.add(ValidationIssue(type: 'travel_date', message: 'Confirmed travel-date override is not applied.', doctorId: e.doctor, date: dateKey(e.date), correctable: true));
         } else if (!_validOverride(journey)) {
@@ -306,7 +310,7 @@ class TravelValidator {
         }
       } else {
         for (final j in members) {
-          if (j.from != group.from || j.to != group.to || dateKey(j.date) != dateKey(group.date)) {
+          if (j.from.toUpperCase() != group.from.toUpperCase() || j.to.toUpperCase() != group.to.toUpperCase() || dateKey(j.date) != dateKey(group.date)) {
             issues.add(ValidationIssue(type: 'grouping', message: 'A group contains different routes or dates.', correctable: true));
           }
         }
@@ -330,5 +334,7 @@ CorrectionResult applyVerifiedCorrections(List<CampVisit> visits, TravelPlan cur
   final before = validator.validate(current, dateOverrides: dateOverrides);
   final regenerated = engine.generate(visits, dateOverrides: dateOverrides);
   final after = validator.validate(regenerated, dateOverrides: dateOverrides);
-  return CorrectionResult(plan: regenerated, validation: after, corrections: before.issues.where((i) => i.correctable).length);
+  final remaining = after.issues.where((i) => i.correctable).length;
+  final possible = before.issues.where((i) => i.correctable).length;
+  return CorrectionResult(plan: regenerated, validation: after, corrections: possible > remaining ? possible - remaining : 0);
 }

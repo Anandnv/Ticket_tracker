@@ -1,0 +1,53 @@
+# Hybrid travel planning
+
+The deterministic planner remains the source of truth. AI is optional and advisory; it cannot mutate the shared campaign workspace.
+
+## Workflow
+
+1. The local parser extracts dates, doctors and known locations from pasted schedules. The import dialog offers optional AI interpretation when a signed-in session is available.
+2. Existing doctor records and confirmed aliases are checked before suggestions. Ambiguous or new doctor identities, unverified dates and ambiguous station mappings require explicit confirmation. An explicit weekday mismatch is shown as a warning without silently changing the supplied date. Outside-Kerala and unknown names are preserved; Dubai alone is excluded by location.
+3. The engine routes each doctor individually from `TIR`, links exactly consecutive verified Kerala campaigns, and groups identical shared journeys afterward. Standalone `TCR` keeps separate outbound/return entries; standalone `TVC` is combined as a round trip.
+4. Independent validation checks campaign coverage, routes, dates/weekdays, duplicates, conflicts, station codes, chronology and grouping before displaying the dashboard.
+5. AI receives one anonymized monthly review payload after deterministic calculation and validation. It returns structured issues only. The UI keeps AI suggestions separate from deterministic validation and WhatsApp copy.
+
+## Dashboard and actions
+
+- **Generate Travel Plan** calculates and displays the plan; it can request automatic AI review for a new or changed plan.
+- **Verify with AI** requests a review manually. Successful reviews are cached by a deterministic fingerprint, including routing and validation inputs.
+- **Review Issues** separates deterministic errors/warnings from advisory AI suggestions. Unresolved locations can be confirmed without inventing a station.
+- **Apply Verified Corrections** regenerates only deterministic routing, grouping, order and duplicate corrections; it never applies AI suggestions or edits confirmed campaign dates, doctor assignments or identities.
+- **Regenerate** reruns deterministic routing and validation.
+- **Copy All Routes** copies grouped routes, dates and doctor names only. It never includes validation or AI messages.
+- **More actions → Manage confirmed mappings** adds, edits or removes persistent location and doctor aliases. Cloud writes require an authenticated staff session; local mappings remain available offline.
+
+## Supabase setup
+
+The migration is additive and does not change the existing `workspace_state` campaign, booking or date-override storage:
+
+```bash
+supabase db push
+supabase functions deploy travel-ai
+supabase secrets set OPENAI_API_KEY
+```
+
+Set the secret through your deployment environment or CLI; never put a provider key in Flutter, Git, or a public configuration file. `OPENAI_MODEL` is optional and defaults to `gpt-4o-mini`. The Edge Function verifies the caller’s Supabase session, restricts request/response schemas, filters sensitive schedule lines, limits provider calls and returns a safe unavailable response on failure.
+
+`supabase/migrations/20261212090000_hybrid_travel_mappings_and_cache.sql` creates `kerala_stations`, `travel_doctors`, `travel_location_aliases`, `travel_doctor_aliases`, and `travel_ai_reviews`. RLS follows the existing authenticated workspace policy. The station dataset is bundled locally so routing and verification do not depend on an AI call or network access. See [Kerala station data](kerala-stations.md) for source and limitations.
+
+## Fallback and caching
+
+If AI is unavailable, times out, returns invalid JSON, or is over quota, deterministic planning and validation continue. The exact fallback message is shown only when automatic validation passed:
+
+> Travel plan generated successfully. Automatic validation completed. AI review currently unavailable.
+
+Successful reviews are cached locally and, when authenticated, in the shared workspace cache. Navigation, filters, copying and unchanged plans do not trigger a new provider call. Confirmed mappings are persisted locally and synchronized when the authenticated session is available; pending offline writes and deletions are retried.
+
+## Tests
+
+```bash
+flutter test
+node --experimental-strip-types --test supabase/functions/travel-ai/index.test.mjs
+python tool/generate_stations.py
+```
+
+Flutter tests cover routing, import parsing, doctor/location suggestions, duplicate imports, deterministic corrections, alias persistence, cache behavior and dashboard fallback. Edge tests cover auth, invalid requests and JSON, incorrect station/doctor suggestions, provider failure and sensitive-data filtering.

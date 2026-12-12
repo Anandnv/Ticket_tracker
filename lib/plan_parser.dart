@@ -33,6 +33,7 @@ class PlanImportEntry {
     this.originalLocation,
     this.locationResolution,
     this.dateNeedsReview = false,
+    this.sourceWeekday,
   });
 
   final String doctor;
@@ -45,6 +46,7 @@ class PlanImportEntry {
   final String? originalLocation;
   final LocationResolution? locationResolution;
   final bool dateNeedsReview;
+  final String? sourceWeekday;
 }
 
 /// An explicit route for an imported visit outside the automatic camp cities.
@@ -115,6 +117,10 @@ class PlanImportDraft {
       if (date.year != year || date.month != month || date.day != day) {
         throw FormatException('Invalid visit date for ${doctorDisplay(entry.doctor)}: $day/$month/$year.');
       }
+      if (entry.sourceWeekday != null) {
+        final actual = const ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'][date.weekday - 1];
+        if (entry.sourceWeekday!.toLowerCase() != actual.toLowerCase()) resultWarnings.add('Weekday mismatch for ${doctorDisplay(entry.doctor)} on ${dateKey(date)}: ${entry.sourceWeekday} was supplied; $actual is correct. The date was retained.');
+      }
       late final CampVisit visit;
       final resolution = resolvedLocations[i] ?? entry.locationResolution;
       if (customRoute != null) {
@@ -164,7 +170,7 @@ class PlanImportDraft {
 
     final byDoctorDay = <String, List<CampVisit>>{};
     for (final visit in visits) {
-      byDoctorDay.putIfAbsent('${visit.doctor}|${visit.dateKey}', () => []).add(visit);
+      byDoctorDay.putIfAbsent('${visit.doctorId ?? visit.doctor}|${visit.dateKey}', () => []).add(visit);
     }
     for (final group in byDoctorDay.values) {
       final cities = group.map((v) => v.placeLabel).toSet();
@@ -203,7 +209,7 @@ final _monthWord = RegExp(
 );
 final _yearWord = RegExp(r'\b20\d{2}\b');
 final _doctorPattern = RegExp(
-  "Dr\\.?\\s+([A-Za-z][A-Za-z'\u2019\\-]*)",
+  r"\bDr\.?\s+((?:[A-Za-z]\.\s+)+(?:[A-Za-z][A-Za-z'’\-]*)?|[A-Za-z][A-Za-z'’\-]*)",
   caseSensitive: false,
 );
 final _visitPrefix = RegExp(r'^\s*visit\s*#?\s*\d+\s*:\s*', caseSensitive: false);
@@ -216,8 +222,39 @@ final _dayFirst = RegExp(
   r'\b(\d{1,2})(?:st|nd|rd|th)?\s+(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\b',
   caseSensitive: false,
 );
+final _isoDate = RegExp(r'\b(20\d{2})[-/](\d{1,2})[-/](\d{1,2})\b');
 final _numericDate = RegExp(r'\b(\d{1,2})[/-](\d{1,2})(?:[/-](\d{4}|\d{2}))?(?![\d/\-])');
 final _dayOnly = RegExp(r'^\s*(\d{1,2})(?:st|nd|rd|th)?(?:\s*\([^)]*\))?\s*[-–:]');
+final _weekday = RegExp(r'\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b', caseSensitive: false);
+
+final _nameContinuation = RegExp(r'^\s+([A-Z][a-z]+(?:[-’\x27][A-Za-z]+)*)');
+final _nonNameWords = RegExp(r'^(?:dr|and|at|on|visit|visits|camp|schedule|hospital|clinic|centre|center|medical|place|hall|station|college|office|school|venue|road|junction|for|to|from|in|the|tba|tbd|kochi|cochin|dubai|trivandrum|thrissur|trissur|tvm|tvc|tcr|tir|monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|may|june|july|august|september|october|november|december)$', caseSensitive: false);
+
+(String, int) _expandedDoctor(String text, RegExpMatch match) {
+  var name = match.group(1)!;
+  var end = match.end;
+  for (var i = 0; i < 3; i++) {
+    final tail = text.substring(end);
+    final continuation = _nameContinuation.firstMatch(tail);
+    if (continuation == null) break;
+    final token = continuation.group(1)!;
+    final resolved = const LocationResolver().resolve(token);
+    if (_nonNameWords.hasMatch(token) || resolved.stationCode != null || resolved.candidates.isNotEmpty || resolved.status == CampaignLocationStatus.outside || resolved.excluded) break;
+    if (RegExp(r'^\s+(?:Hospital|Clinic|Centre|Center|Place|Hall|Station|College|Office|School|Venue|Road|Junction)\b', caseSensitive: false).hasMatch(tail.substring(continuation.end))) break;
+    name = '$name $token';
+    end += continuation.end;
+  }
+  return (name, end);
+}
+
+String _withoutDoctors(String text) {
+  final matches = _doctorPattern.allMatches(text).toList();
+  for (final match in matches.reversed) {
+    final end = _expandedDoctor(text, match).$2;
+    text = text.replaceRange(match.start, end, '');
+  }
+  return text;
+}
 
 Set<CampCity> _citiesIn(String line) {
   final cities = <CampCity>{};
@@ -278,6 +315,7 @@ PlanImportDraft analyzeTourPlan(String text) {
 
     // Skip the visit number itself before looking for dates.
     final content = prefix == null ? line : line.substring(prefix.end);
+    final iso = _isoDate.firstMatch(content);
     final monthFirst = _monthFirst.firstMatch(content);
     final dayFirst = _dayFirst.firstMatch(content);
     final numeric = _numericDate.firstMatch(content);
@@ -287,7 +325,13 @@ PlanImportDraft analyzeTourPlan(String text) {
     int? dateStart;
     int? dateEnd;
     int? explicitYear;
-    if (monthFirst != null) {
+    if (iso != null) {
+      dateStart = iso.start;
+      dateEnd = iso.end;
+      explicitYear = int.parse(iso.group(1)!);
+      month = int.parse(iso.group(2)!);
+      day = int.parse(iso.group(3)!);
+    } else if (monthFirst != null) {
       dateStart = monthFirst.start;
       dateEnd = monthFirst.end;
       month = _monthNumber(monthFirst.group(1)!);
@@ -328,30 +372,36 @@ PlanImportDraft analyzeTourPlan(String text) {
     final year = explicitYear ?? (rowYears.length == 1 ? rowYears.single : globalYear);
     // Do not reuse a previous city when a row appears to name an
     // unrecognised place around the date; ask the user instead.
-    final unknownPrefix = cities.isEmpty &&
-        RegExp(r'[A-Za-z]').hasMatch(content.substring(0, dateStart ?? 0));
-    final doctorInContent = _doctorPattern.firstMatch(content);
+    final contentDoctors = _doctorPattern.allMatches(content).toList();
+    final doctorInContent = contentDoctors.isEmpty ? null : contentDoctors.first;
+    final unknownPrefixText = _withoutDoctors(content.substring(0, dateStart ?? 0))
+        .replaceAll(_weekday, '')
+        .replaceAll(RegExp(r'\b(?:and|at|on|visit|camp|schedule)\b', caseSensitive: false), '');
+    final unknownPrefix = cities.isEmpty && RegExp(r'[A-Za-z]').hasMatch(unknownPrefixText);
     var betweenDateAndDoctor = '';
     if (dateEnd != null && doctorInContent != null && doctorInContent.start >= dateEnd) {
       betweenDateAndDoctor = content.substring(dateEnd, doctorInContent.start)
           .replaceAll(_yearWord, '')
           .replaceAll(RegExp(r'\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b', caseSensitive: false), '');
     }
-    final unknownSuffix = cities.isEmpty && RegExp(r'[A-Za-z]').hasMatch(betweenDateAndDoctor);
+    final trailing = contentDoctors.isEmpty ? '' : content.substring(_expandedDoctor(content, contentDoctors.last).$2)
+        .replaceAll(RegExp(r'\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|and|at|on|camp|visit)\b', caseSensitive: false), '')
+        .replaceAll(_yearWord, '');
+    final unknownSuffix = cities.isEmpty && (RegExp(r'[A-Za-z]').hasMatch(betweenDateAndDoctor) || RegExp(r'[A-Za-z]').hasMatch(trailing));
     String? inlineLocation;
     if (unknownPrefix) {
-      inlineLocation = normalizeLocation(content.substring(0, dateStart ?? 0).replaceAll(RegExp(r'^[\s,:;–-]+|[\s,:;–-]+$'), ''));
+      inlineLocation = normalizeLocation(unknownPrefixText.replaceAll(RegExp(r'^[\s,:;–-]+|[\s,:;–-]+$'), ''));
     } else if (unknownSuffix) {
-      inlineLocation = normalizeLocation(betweenDateAndDoctor.replaceAll(RegExp(r'^[\s,:;–-]+|[\s,:;–-]+$'), ''));
+      inlineLocation = normalizeLocation((RegExp(r'[A-Za-z]').hasMatch(betweenDateAndDoctor) ? betweenDateAndDoctor : trailing).replaceAll(RegExp(r'^[\s,:;–-]+|[\s,:;–-]+$'), ''));
     }
     if (unknownPrefix || unknownSuffix) {
       currentCity = null;
-      currentUnknownLocation = inlineLocation;
+      currentUnknownLocation = null;
     }
     final city = cities.length == 1 ? cities.single : (cities.isEmpty ? currentCity : null);
     final originalLocation = cities.isNotEmpty ? null : (inlineLocation ?? currentUnknownLocation);
     for (final match in doctors) {
-      final doctor = normalizeDoctorName(match.group(1)!);
+      final doctor = normalizeDoctorName(_expandedDoctor(line, match).$1);
       if (doctor.isEmpty) continue;
       entries.add(PlanImportEntry(
         doctor: doctor,
@@ -360,6 +410,7 @@ PlanImportDraft analyzeTourPlan(String text) {
         year: year,
         city: city,
         originalLocation: originalLocation,
+        sourceWeekday: _weekday.firstMatch(content)?.group(1),
       ));
     }
   }

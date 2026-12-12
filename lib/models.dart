@@ -133,14 +133,19 @@ class CampVisit {
   /// Identity excludes the optional return setting so it can be edited.
   bool sameVisit(CampVisit other) {
     if (dateKey != other.dateKey) return false;
-    if (doctorId != null && other.doctorId != null) {
-      if (doctorId != other.doctorId) return false;
-    } else if (doctor != other.doctor) {
+    if (doctorId != null || other.doctorId != null) {
+      if ((doctorId ?? visitDoctorIdentity(doctor)) != (other.doctorId ?? visitDoctorIdentity(other.doctor))) return false;
+    } else if (normalizeDoctorName(doctor) != normalizeDoctorName(other.doctor)) {
       return false;
     }
     if (isManualRoute != other.isManualRoute) return false;
     if (isManualRoute && isCampaignRoute != other.isCampaignRoute) return false;
-    if (isManualRoute && isCampaignRoute) return locationIdentity == other.locationIdentity;
+    if (isManualRoute && isCampaignRoute) {
+      if (originalLocation != null && other.originalLocation != null && normalizeLocation(originalLocation!).toLowerCase() == normalizeLocation(other.originalLocation!).toLowerCase()) {
+        return stationCode == null || other.stationCode == null || stationCode!.toUpperCase() == other.stationCode!.toUpperCase();
+      }
+      return locationIdentity == other.locationIdentity;
+    }
     if (isManualRoute) {
       return locationIdentity == other.locationIdentity &&
           (travelFrom ?? '').toUpperCase() == (other.travelFrom ?? '').toUpperCase();
@@ -152,9 +157,9 @@ class CampVisit {
   bool operator ==(Object other) => other is CampVisit && sameVisit(other);
 
   @override
-  int get hashCode => Object.hash(doctor, dateKey, city,
-      isManualRoute ? locationIdentity : null,
-      isManualRoute && !isCampaignRoute ? (travelFrom ?? '').toUpperCase() : null);
+  // Location may be represented by a legacy city, a confirmed code, or an
+  // unresolved spelling; equal visits can cross those representations.
+  int get hashCode => Object.hash(doctorId ?? visitDoctorIdentity(doctor), dateKey);
 
   @override
   String toString() => 'CampVisit($doctor, $dateKey, $placeLabel)';
@@ -162,6 +167,15 @@ class CampVisit {
 
 /// Normalizes spacing without assuming a particular station or city spelling.
 String normalizeLocation(String value) => value.trim().replaceAll(RegExp(r'\s+'), ' ');
+
+// Kept here so visit equality and the resolver share the same legacy ID rule
+// without making domain models depend on the travel resolver.
+String visitDoctorIdentity(String raw) {
+  final name = normalizeDoctorName(raw);
+  final slug = name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '-').replaceAll(RegExp(r'^-+|-+$'), '');
+  if (slug.isNotEmpty) return 'doctor:$slug';
+  return 'doctor:x${name.codeUnits.map((v) => v.toRadixString(16)).join()}';
+}
 
 class TicketLeg {
   const TicketLeg({
@@ -234,6 +248,20 @@ String _dateKey(DateTime dt) {
 }
 
 String dateKey(DateTime dt) => _dateKey(dt);
+
+/// Validates calendar components before allowing legacy ISO timestamps.
+DateTime? parseCalendarDate(String raw) {
+  final value = raw.trim();
+  final match = RegExp(r'^(\d{4})-(\d{2})-(\d{2})(?:$|T)').firstMatch(value);
+  if (match == null) return null;
+  final year = int.parse(match.group(1)!);
+  final month = int.parse(match.group(2)!);
+  final day = int.parse(match.group(3)!);
+  final date = DateTime(year, month, day);
+  if (date.year != year || date.month != month || date.day != day) return null;
+  if (value.length == 10) return date;
+  return DateTime.tryParse(value) == null ? null : date;
+}
 
 /// Formats a doctor name for display.
 String doctorDisplay(String normalizedName) => 'Dr. $normalizedName';

@@ -37,7 +37,7 @@ class TravelCampaign {
 
   bool get excluded => status == CampaignLocationStatus.excluded;
   bool get verified => status == CampaignLocationStatus.verified && stationCode != null;
-  bool get unresolved => !excluded && (status == CampaignLocationStatus.unknown && !confirmed);
+  bool get unresolved => !excluded && !manual && status == CampaignLocationStatus.unknown;
   String get routeLabel => verified ? stationCode! : location;
   String get locationIdentity => stationCode ?? locationKey(location);
   Map<String, dynamic> toJson() => {
@@ -150,7 +150,30 @@ class TravelEngine {
     final campaigns = <TravelCampaign>[];
     final excluded = <TravelCampaign>[];
     final seen = <String>{};
+    final explicitCodes = <String, Set<String>>{};
     for (final visit in visits) {
+      if (!visit.isCampaignRoute || visit.originalLocation == null || stationByCode(visit.stationCode) == null) continue;
+      final key = '${visit.doctorId ?? legacyDoctorId(visit.doctor)}|${visit.dateKey}|${locationKey(visit.originalLocation!)}';
+      explicitCodes.putIfAbsent(key, () => {}).add(visit.stationCode!.toUpperCase());
+    }
+    final unique = <String, CampVisit>{};
+    for (final visit in visits) {
+      final doctor = visit.doctorId ?? legacyDoctorId(visit.doctor);
+      final raw = visit.originalLocation ?? visit.placeLabel;
+      var key = '$doctor|${visit.dateKey}|${visit.isManualRoute ? 'manual' : visit.city.station}|${locationKey(raw)}';
+      if (visit.isCampaignRoute && visit.originalLocation != null) {
+        final base = '$doctor|${visit.dateKey}|${locationKey(visit.originalLocation!)}';
+        if ((explicitCodes[base]?.length ?? 0) > 1 && stationByCode(visit.stationCode) != null) key = '$key|${visit.stationCode!.toUpperCase()}';
+      }
+      if (visit.isManualRoute && !visit.isCampaignRoute) key = '$key|${locationKey(visit.travelFrom ?? '')}';
+      final previous = unique[key];
+      if (previous == null || _visitStrength(visit) > _visitStrength(previous) || (_visitStrength(visit) == _visitStrength(previous) && visit.toJson().toString().compareTo(previous.toJson().toString()) < 0)) unique[key] = visit;
+    }
+    final orderedVisits = unique.values.toList()..sort((a, b) {
+      final strength = _visitStrength(b).compareTo(_visitStrength(a));
+      return strength != 0 ? strength : a.toJson().toString().compareTo(b.toJson().toString());
+    });
+    for (final visit in orderedVisits) {
       final campaign = _campaign(visit);
       if (campaign == null) continue;
       if (campaign.excluded) { excluded.add(campaign); continue; }
@@ -188,7 +211,7 @@ class TravelEngine {
       for (final campaign in ordered) {
         if (trip.isNotEmpty) {
           final previous = trip.last;
-          final difference = campaign.date.difference(previous.date).inDays;
+          final difference = DateTime.utc(campaign.date.year, campaign.date.month, campaign.date.day).difference(DateTime.utc(previous.date.year, previous.date.month, previous.date.day)).inDays;
           final sameDayDifferent = difference == 0 && previous.locationIdentity != campaign.locationIdentity;
           final canConnect = previous.verified && campaign.verified && !sameDayDifferent;
           if (difference > 1 || !canConnect) finish();
@@ -201,7 +224,7 @@ class TravelEngine {
     final effective = <TravelJourney>[];
     for (final journey in journeys) {
       final raw = dateOverrides[journey.id];
-      final parsed = raw == null ? null : DateTime.tryParse(raw);
+      final parsed = raw == null ? null : parseCalendarDate(raw);
       effective.add(parsed == null ? journey : journey.withDate(dateOnly(parsed)));
     }
     final indexed = effective.asMap().entries.toList();
@@ -216,6 +239,8 @@ class TravelEngine {
     for (var i = 0; i < indexed.length; i++) { ordered.add(indexed[i].value.withSequence(i)); }
     return TravelPlan(campaigns: campaigns, excluded: excluded, journeys: ordered, groups: _groups(ordered));
   }
+
+  int _visitStrength(CampVisit visit) => (stationByCode(visit.stationCode) != null ? 8 : 0) + (visit.locationConfirmed ? 4 : 0) + (visit.includeReturn ? 2 : 0) + (visit.originalLocation != null ? 1 : 0);
 
   TravelCampaign? _campaign(CampVisit visit) {
     final doctor = normalizeDoctorName(visit.doctor);
@@ -303,7 +328,7 @@ class TravelEngine {
         final dates = roundDates[journey.roundTripKey!]!;
         key = 'round|TVC|${dateKey(dates['To camp']!)}|${dateKey(dates['Return to Tirur']!)}';
       } else {
-        key = 'leg|${dateKey(journey.date)}|${journey.from}|${journey.to}|${journey.manual}';
+        key = 'leg|${dateKey(journey.date)}|${journey.from.toUpperCase()}|${journey.to.toUpperCase()}|${journey.manual}';
       }
       grouped.putIfAbsent(key, () => []).add(journey);
     }

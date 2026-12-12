@@ -10,6 +10,13 @@ import 'route_planner.dart';
 import 'storage.dart';
 import 'supabase_config.dart';
 import 'supabase_sync.dart';
+import 'travel_ai.dart';
+import 'travel_ai_supabase.dart';
+import 'travel_engine.dart';
+import 'travel_plan_panel.dart';
+import 'travel_repository.dart';
+import 'travel_resolution.dart';
+import 'travel_validation.dart';
 import 'visit_editor_dialog.dart';
 
 export 'models.dart';
@@ -40,7 +47,10 @@ Future<void> main() async {
 // ── App shell ────────────────────────────────────────────────────────────────
 
 class KarunyaTravelApp extends StatelessWidget {
-  const KarunyaTravelApp({super.key});
+  const KarunyaTravelApp({super.key, this.aiClient, this.aliasRepository, this.reviewCache});
+  final TravelAiClient? aiClient;
+  final TravelAliasRepository? aliasRepository;
+  final AiReviewCache? reviewCache;
 
   @override
   Widget build(BuildContext context) => MaterialApp(
@@ -63,12 +73,15 @@ class KarunyaTravelApp extends StatelessWidget {
             surfaceTintColor: Colors.transparent,
           ),
         ),
-        home: const TravelHome(),
+        home: TravelHome(aiClient: aiClient, aliasRepository: aliasRepository, reviewCache: reviewCache),
       );
 }
 
 class TravelHome extends StatefulWidget {
-  const TravelHome({super.key});
+  const TravelHome({super.key, this.aiClient, this.aliasRepository, this.reviewCache});
+  final TravelAiClient? aiClient;
+  final TravelAliasRepository? aliasRepository;
+  final AiReviewCache? reviewCache;
 
   @override
   State<TravelHome> createState() => _TravelHomeState();
@@ -77,6 +90,19 @@ class TravelHome extends StatefulWidget {
 class _TravelHomeState extends State<TravelHome> {
   final AppStorage _storage = AppStorage();
   final SupabaseSyncService _sync = SupabaseSyncService();
+  late final TravelAiClient _aiClient = widget.aiClient ?? SupabaseTravelAiClient(() => _sync.authenticatedClient);
+  late final TravelAliasRepository _aliasRepository = widget.aliasRepository ?? TravelAliasRepository(clientProvider: () => _sync.authenticatedClient);
+  late final AiReviewService _aiReviews = AiReviewService(client: _aiClient, cache: widget.reviewCache ?? WorkspaceReviewCache(local: PreferencesReviewCache(), clientProvider: () => _sync.authenticatedClient));
+  List<DoctorRecord> _doctors = defaultDoctors;
+  List<LocationAlias> _locationAliases = const [];
+  List<DoctorAlias> _doctorAliases = const [];
+  TravelPlan _travelPlan = const TravelPlan(campaigns: [], excluded: [], journeys: [], groups: []);
+  TravelValidation _travelValidation = const TravelValidation(issues: [], campaignsIncluded: 0, doctors: 0, travelEntries: 0, missingJourneys: 0, duplicateJourneys: 0, schedulingConflicts: 0, unresolvedLocations: 0);
+  AiReviewResult? _aiResult;
+  bool _aiBusy = false;
+  bool _aiPending = false;
+  bool _autoAiReview = true;
+  String? _planFingerprint;
 
   int _tab = 0;
   List<CampVisit> _visits = [];
@@ -100,7 +126,7 @@ class _TravelHomeState extends State<TravelHome> {
   bool _notificationPermissionGranted = false;
   Map<String, TicketReminder> _ticketReminders = {};
 
-  List<TicketLeg> get _legs => buildTicketLegs(_visits);
+  List<TicketLeg> get _legs => buildTicketLegs(_visits, locations: LocationResolver(aliases: _locationAliases));
   int get _pendingCount => _legs.where((t) => !(_booked[t.id] ?? false)).length;
   int get _bookedCount => _legs.length - _pendingCount;
 
@@ -138,8 +164,76 @@ class _TravelHomeState extends State<TravelHome> {
         _rawCorruptBackup = result.rawBackup;
       }
     });
+    _refreshTravelPlan(autoAi: false);
 
     await _initAfterLoad();
+  }
+
+  Future<void> _loadAliases({bool autoAi = false}) async {
+    try {
+      final snapshot = await _aliasRepository.load(visits: _visits);
+      if (!mounted) return;
+      setState(() {
+        _doctors = snapshot.doctors;
+        _locationAliases = snapshot.locationAliases;
+        _doctorAliases = snapshot.doctorAliases;
+      });
+      final bookedBefore = _booked.length;
+      final overridesBefore = _dateOverrides.length;
+      setState(_reconcileAfterVisitChange);
+      if (bookedBefore != _booked.length || overridesBefore != _dateOverrides.length) await _storage.save(_state);
+      _refreshTravelPlan(autoAi: autoAi);
+    } catch (_) { /* Local workflow remains available. */ }
+  }
+
+  void _refreshTravelPlan({bool autoAi = false}) {
+    final plan = TravelEngine(locations: LocationResolver(aliases: _locationAliases)).generate(_visits, dateOverrides: _dateOverrides);
+    final validation = const TravelValidator().validate(plan, dateOverrides: _dateOverrides);
+    final fingerprint = reviewFingerprint(plan, validation);
+    final changed = fingerprint != _planFingerprint;
+    if (!mounted) return;
+    setState(() {
+      _travelPlan = plan;
+      _travelValidation = validation;
+      if (changed) { _planFingerprint = fingerprint; _aiResult = null; }
+    });
+    if (changed && autoAi && _autoAiReview && _visits.isNotEmpty) {
+      if (_aiBusy) { _aiPending = true; } else { _verifyWithAi(); }
+    }
+  }
+
+  Future<void> _verifyWithAi({bool manual = false}) async {
+    if (_aiBusy || _visits.isEmpty || (manual && _aiResult != null && (_aiResult!.completed || !_aiClient.isAvailable))) return;
+    setState(() => _aiBusy = true);
+    final plan = _travelPlan;
+    final validation = _travelValidation;
+    final fingerprint = reviewFingerprint(plan, validation);
+    final result = await _aiReviews.review(plan, validation);
+    if (!mounted) return;
+    final latest = fingerprint == _planFingerprint;
+    setState(() { if (latest) _aiResult = result; _aiBusy = false; });
+    if (!latest && _autoAiReview && _visits.isNotEmpty) { _aiPending = false; _verifyWithAi(); }
+    else if (_aiPending) { _aiPending = false; }
+  }
+
+  Future<void> _generateTravelPlan() async {
+    _refreshTravelPlan(autoAi: false);
+    setState(() => _tab = 3);
+    if (_autoAiReview && _aiResult == null && _visits.isNotEmpty) await _verifyWithAi();
+  }
+
+  Future<void> _regenerateTravelPlan() async {
+    _refreshTravelPlan(autoAi: true);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Travel plan regenerated and validated.')));
+  }
+
+  Future<void> _applyCorrections() async {
+    final corrected = applyVerifiedCorrections(_visits, _travelPlan, dateOverrides: _dateOverrides, engine: TravelEngine(locations: LocationResolver(aliases: _locationAliases)));
+    setState(() { _travelPlan = corrected.plan; _travelValidation = corrected.validation; });
+    _refreshTravelPlan(autoAi: true);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(corrected.corrections == 0 ? 'No deterministic corrections were needed.' : 'Applied ${corrected.corrections} verified correction(s); validation rerun.')));
   }
 
   Future<void> _requestStartupPermissions() async {
@@ -157,6 +251,7 @@ class _TravelHomeState extends State<TravelHome> {
   Future<void> _initAfterLoad() async {
     await _requestStartupPermissions();
     await _loadReminderSettings();
+    await _loadAliases();
 
     if (_sync.isReady) {
       _syncStatus = _isSignedIn ? 'Signed in' : 'Not signed in';
@@ -167,6 +262,7 @@ class _TravelHomeState extends State<TravelHome> {
           _syncStatus = _isSignedIn ? 'Signed in' : 'Not signed in';
         });
         if (_isSignedIn) {
+          _loadAliases();
           _pullRemote(showFeedback: false);
           _subscribeRealtime();
         } else {
@@ -175,6 +271,7 @@ class _TravelHomeState extends State<TravelHome> {
       });
 
       if (_isSignedIn) {
+        await _loadAliases();
         await _pullRemote(showFeedback: false);
         _subscribeRealtime();
       }
@@ -204,6 +301,7 @@ class _TravelHomeState extends State<TravelHome> {
         });
         await _storage.save(_state);
         await _refreshReminderSchedule();
+        _refreshTravelPlan(autoAi: true);
       } finally {
         _applyingRemote = false;
       }
@@ -218,6 +316,7 @@ class _TravelHomeState extends State<TravelHome> {
 
   Future<void> _save() async {
     await _storage.save(_state);
+    _refreshTravelPlan(autoAi: true);
     await _refreshReminderSchedule();
     await _refreshTicketReminders();
     if (_isSignedIn && !_applyingRemote) {
@@ -236,8 +335,8 @@ class _TravelHomeState extends State<TravelHome> {
   DateTime _dateFor(TicketLeg leg) {
     final raw = _dateOverrides[leg.id];
     if (raw == null) return leg.suggestedDate;
-    final parsed = DateTime.tryParse(raw);
-    return parsed != null ? dateOnly(parsed) : leg.suggestedDate;
+    final parsed = parseCalendarDate(raw);
+    return parsed ?? leg.suggestedDate;
   }
 
   Future<void> _pullRemote({bool showFeedback = true}) async {
@@ -291,6 +390,7 @@ class _TravelHomeState extends State<TravelHome> {
       });
       await _storage.save(_state);
       await _refreshReminderSchedule();
+      _refreshTravelPlan(autoAi: true);
     } finally {
       _applyingRemote = false;
     }
@@ -449,6 +549,7 @@ class _TravelHomeState extends State<TravelHome> {
     if (!mounted) return;
     if (_isSignedIn) {
       setState(() => _syncStatus = 'Signed in');
+      await _loadAliases();
       await _pullRemote(showFeedback: false);
       _subscribeRealtime();
       if (!mounted) return;
@@ -800,13 +901,37 @@ class _TravelHomeState extends State<TravelHome> {
   }
 
   Future<void> _editVisit({int? index, CampVisit? initial}) async {
+    DoctorAlias? confirmedAlias;
     final result = await showDialog<CampVisit>(
       context: context,
-      builder: (_) => VisitEditorDialog(initial: initial),
+      builder: (_) => VisitEditorDialog(initial: initial, doctors: _doctors, doctorAliases: _doctorAliases, locationAliases: _locationAliases, onDoctorAlias: (alias) => confirmedAlias = alias),
     );
 
     if (result == null || !mounted) return;
 
+    var mappingsChanged = false;
+    if (result.doctorId != null) {
+      final known = _doctors.where((d) => d.id == result.doctorId).firstOrNull;
+      if (known == null || doctorKey(known.name) != doctorKey(result.doctor)) {
+        await _aliasRepository.saveDoctor(DoctorRecord(id: result.doctorId!, name: result.doctor));
+        mappingsChanged = true;
+      }
+    }
+    if (confirmedAlias != null) {
+      await _aliasRepository.saveDoctorAlias(confirmedAlias!);
+      mappingsChanged = true;
+    }
+    final originalLocation = initial?.originalLocation;
+    if (initial?.isCampaignRoute == true && originalLocation != null) {
+      final code = result.stationCode ?? (result.isManualRoute ? null : result.city.station);
+      final station = stationByCode(code);
+      if (station != null && !isDubai(originalLocation) && locationKey(originalLocation) != locationKey(station.name)) {
+        await _aliasRepository.saveLocation(LocationAlias(alias: originalLocation, location: station.name, stationCode: station.code, status: CampaignLocationStatus.verified));
+        mappingsChanged = true;
+      }
+    }
+    if (mappingsChanged) await _loadAliases();
+    if (!mounted) return;
     setState(() {
       final next = [..._visits];
       if (index != null && index >= 0 && index < next.length) {
@@ -823,7 +948,7 @@ class _TravelHomeState extends State<TravelHome> {
   }
 
   void _reconcileAfterVisitChange() {
-    final nextLegs = buildTicketLegs(_visits);
+    final nextLegs = buildTicketLegs(_visits, locations: LocationResolver(aliases: _locationAliases));
     final result = reconcileState(
       newLegs: nextLegs,
       previousBooked: _booked,
@@ -865,13 +990,14 @@ class _TravelHomeState extends State<TravelHome> {
   Future<void> _importPlan() async {
     final parsed = await showDialog<PlanParseResult>(
       context: context,
-      builder: (_) => const PlanImportDialog(),
+      builder: (_) => PlanImportDialog(aiClient: _aiClient, doctors: _doctors, locationAliases: _locationAliases, doctorAliases: _doctorAliases),
     );
     if (parsed == null || !mounted) return;
 
+    var keepOutside = false;
     final accepted = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => StatefulBuilder(builder: (context, setDialogState) => AlertDialog(
         title: Text('Review ${parsed.visits.length} doctor visits'),
         content: SizedBox(
           width: 520,
@@ -940,9 +1066,10 @@ class _TravelHomeState extends State<TravelHome> {
               ),
               const SizedBox(height: 8),
               Text(
-                'Applying this plan will replace the current visit list. Booking marks and date overrides for tickets that still exist will be kept; others will be removed.',
+                'Applying this plan will replace the current visit list unless you keep visits outside the imported months. Booking marks and date overrides for tickets that still exist will be kept.',
                 style: TextStyle(fontSize: 11, color: Colors.blueGrey.shade700),
               ),
+              CheckboxListTile(contentPadding: EdgeInsets.zero, title: const Text('Keep existing visits outside imported months'), subtitle: const Text('Useful for adjacent-month routing.'), value: keepOutside, onChanged: (value) => setDialogState(() => keepOutside = value ?? false)),
             ],
           ),
         ),
@@ -956,12 +1083,21 @@ class _TravelHomeState extends State<TravelHome> {
             child: const Text('Use this plan'),
           ),
         ],
-      ),
+      )),
     );
 
     if (accepted != true || !mounted) return;
 
-    final nextLegs = buildTicketLegs(parsed.visits);
+    await Future.wait(parsed.doctors.where((d) => !_doctors.any((known) => known.id == d.id && doctorKey(known.name) == doctorKey(d.name))).map(_aliasRepository.saveDoctor));
+    await Future.wait([
+      ...parsed.locationAliases.map(_aliasRepository.saveLocation),
+      ...parsed.doctorAliases.map(_aliasRepository.saveDoctorAlias),
+    ]);
+    await _loadAliases();
+    final importedMonths = parsed.visits.map((v) => '${v.date.year}-${v.date.month}').toSet();
+    final retained = keepOutside ? _visits.where((v) => !importedMonths.contains('${v.date.year}-${v.date.month}')).toList() : <CampVisit>[];
+    final combined = <CampVisit>[...retained, ...parsed.visits];
+    final nextLegs = buildTicketLegs(combined, locations: LocationResolver(aliases: _locationAliases));
     final reconciled = reconcileState(
       newLegs: nextLegs,
       previousBooked: _booked,
@@ -969,7 +1105,7 @@ class _TravelHomeState extends State<TravelHome> {
     );
 
     setState(() {
-      _visits = [...parsed.visits]..sort(_compareVisits);
+      _visits = combined..sort(_compareVisits);
       _booked = reconciled.booked;
       _dateOverrides = reconciled.dateOverrides;
       _usedDemoData = false;
@@ -1291,6 +1427,12 @@ class _TravelHomeState extends State<TravelHome> {
               },
             ),
             ListTile(
+              leading: const Icon(Icons.manage_search_outlined),
+              title: const Text('Manage confirmed mappings'),
+              subtitle: const Text('Review, edit or remove location and doctor aliases'),
+              onTap: () { Navigator.pop(context); _manageMappings(); },
+            ),
+            ListTile(
               leading: const Icon(Icons.download_outlined),
               title: const Text('Copy backup JSON'),
               subtitle: const Text('Export the full plan and booking state'),
@@ -1338,7 +1480,7 @@ class _TravelHomeState extends State<TravelHome> {
     if (_loading) {
       return const _LoadingScreen();
     }
-    final title = ['Overview', 'Ticket checklist', 'Tour plan'][_tab];
+    final title = ['Overview', 'Ticket checklist', 'Tour plan', 'Travel plan'][_tab];
     return Scaffold(
       appBar: AppBar(
         title: Column(
@@ -1398,7 +1540,7 @@ class _TravelHomeState extends State<TravelHome> {
       body: SafeArea(
         child: IndexedStack(
           index: _tab,
-          children: [_overview(), _tickets(), _plan()],
+          children: [_overview(), _tickets(), _plan(), _generatedPlan()],
         ),
       ),
       bottomNavigationBar: NavigationBar(
@@ -1420,9 +1562,120 @@ class _TravelHomeState extends State<TravelHome> {
             selectedIcon: Icon(Icons.event_note),
             label: 'Tour plan',
           ),
+          NavigationDestination(
+            icon: Icon(Icons.route_outlined),
+            selectedIcon: Icon(Icons.route),
+            label: 'Travel plan',
+          ),
         ],
       ),
     );
+  }
+
+  Widget _generatedPlan() => TravelPlanPanel(
+    plan: _travelPlan, validation: _travelValidation, doctors: _doctors, aiBusy: _aiBusy, aiResult: _aiResult, autoReview: _autoAiReview,
+    onGenerate: _generateTravelPlan, onVerify: () => _verifyWithAi(manual: true), onIssues: _reviewIssues, onCorrections: _applyCorrections,
+    onRegenerate: _regenerateTravelPlan, onCopy: _copyAllRoutes,
+    onAutoReview: (value) => setState(() => _autoAiReview = value),
+  );
+
+  Future<void> _copyAllRoutes() async {
+    await Clipboard.setData(ClipboardData(text: formatTravelRoutes(_travelPlan, _doctors)));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('All routes copied to clipboard.')));
+  }
+
+  Future<void> _reviewIssues() async {
+    final deterministic = _travelValidation.issues;
+    final aiIssues = _aiResult?.review?.issues ?? const <AiIssue>[];
+    final unresolved = _travelPlan.campaigns.where((c) => c.unresolved).toList();
+    await showDialog<void>(context: context, builder: (context) => AlertDialog(
+      title: const Text('Review Issues'),
+      content: SizedBox(width: 520, child: SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('Automatic validation', style: TextStyle(fontWeight: FontWeight.w800)),
+        if (deterministic.isEmpty) const Text('No deterministic issues found.'),
+        for (final issue in deterministic) Padding(padding: const EdgeInsets.only(top: 6), child: Text('${issue.severity == ValidationSeverity.error ? 'ERROR' : 'REVIEW'}: ${issue.message}')),
+        if (unresolved.isNotEmpty) ...[
+          const SizedBox(height: 10), const Text('Unresolved locations', style: TextStyle(fontWeight: FontWeight.w700)),
+          for (final campaign in unresolved) TextButton(onPressed: () { Navigator.pop(context); _resolveLocation(campaign); }, child: Text('Resolve ${campaign.originalLocation}')),
+        ],
+        const SizedBox(height: 12), const Text('AI review suggestions (advisory only)', style: TextStyle(fontWeight: FontWeight.w800)),
+        if (aiIssues.isEmpty) const Text('No AI suggestions.'),
+        for (final issue in aiIssues) Padding(padding: const EdgeInsets.only(top: 6), child: Text('${issue.severity.toUpperCase()}: ${issue.description}\nSuggested action: ${issue.suggestedAction}')),
+      ]))),
+      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
+    ));
+  }
+
+  Future<void> _resolveLocation(TravelCampaign campaign) async {
+    final raw = campaign.originalLocation;
+    final candidates = LocationResolver(aliases: _locationAliases).resolve(raw).candidates;
+    final controller = TextEditingController();
+    final choice = await showDialog<String>(context: context, builder: (context) => AlertDialog(
+      title: Text('Confirm location: $raw'),
+      content: SizedBox(width: 420, child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('No nearest station is substituted automatically.'),
+        for (final code in candidates) if (stationByCode(code) != null) TextButton(onPressed: () => Navigator.pop(context, code), child: Text('$code — ${stationByCode(code)!.name}')),
+        TextField(controller: controller, decoration: const InputDecoration(labelText: 'Verified Kerala station code (optional)')),
+      ])),
+      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')), TextButton(onPressed: () => Navigator.pop(context, 'keep'), child: const Text('Keep original')), FilledButton(onPressed: () => Navigator.pop(context, controller.text.trim().toUpperCase()), child: const Text('Confirm code'))],
+    ));
+    controller.dispose();
+    if (choice == null || choice.isEmpty || !mounted) return;
+    final station = choice == 'keep' ? null : stationByCode(choice);
+    if (choice != 'keep' && station == null) { ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('That station code is not in the verified Kerala dataset.'))); return; }
+    final alias = LocationAlias(alias: raw, location: station?.name ?? raw, stationCode: station?.code, status: station == null ? CampaignLocationStatus.unknown : CampaignLocationStatus.verified);
+    await _aliasRepository.saveLocation(alias);
+    if (!mounted) return;
+    setState(() {
+      _locationAliases = [..._locationAliases.where((a) => locationKey(a.alias) != locationKey(raw)), alias];
+      _visits = _visits.map((visit) {
+        if ((visit.doctorId ?? legacyDoctorId(visit.doctor)) != campaign.doctorId || visit.dateKey != dateKey(campaign.date) || (visit.originalLocation ?? visit.placeLabel) != raw) return visit;
+        if (station?.code == 'TCR' || station?.code == 'TVC') return CampVisit(doctor: visit.doctor, doctorId: visit.doctorId, date: visit.date, city: station!.code == 'TCR' ? CampCity.thrissur : CampCity.trivandrum, originalLocation: raw);
+        return CampVisit(doctor: visit.doctor, doctorId: visit.doctorId, date: visit.date, city: CampCity.custom, customPlace: station?.name ?? raw, travelFrom: 'TIR', includeReturn: true, originalLocation: raw, stationCode: station?.code, locationStatus: station == null ? CampaignLocationStatus.unknown : CampaignLocationStatus.verified, locationConfirmed: true);
+      }).toList();
+      _reconcileAfterVisitChange();
+    });
+    await _save();
+  }
+
+  Future<void> _manageMappings() async {
+    await showDialog<void>(context: context, builder: (context) => AlertDialog(
+      title: const Text('Confirmed mappings'),
+      content: SizedBox(width: 520, child: SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('Location aliases', style: TextStyle(fontWeight: FontWeight.w800)),
+        TextButton.icon(onPressed: () { Navigator.pop(context); _editLocationAlias(const LocationAlias(alias: '', location: '')); }, icon: const Icon(Icons.add_location_alt_outlined), label: const Text('Add location alias')),
+        if (_locationAliases.isEmpty) const Text('No saved location aliases.'),
+        for (final alias in _locationAliases) ListTile(dense: true, title: Text(alias.alias), subtitle: Text(alias.stationCode ?? alias.location), trailing: Row(mainAxisSize: MainAxisSize.min, children: [IconButton(tooltip: 'Edit location alias', icon: const Icon(Icons.edit_outlined), onPressed: () { Navigator.pop(context); _editLocationAlias(alias); }), IconButton(tooltip: 'Remove location alias', icon: const Icon(Icons.delete_outline), onPressed: () async { await _aliasRepository.removeLocation(alias.alias); await _loadAliases(autoAi: true); if (context.mounted) Navigator.pop(context); })])),
+        const SizedBox(height: 10), const Text('Doctor aliases', style: TextStyle(fontWeight: FontWeight.w800)),
+        TextButton.icon(onPressed: () { Navigator.pop(context); _editDoctorAlias(DoctorAlias(alias: '', doctorId: _doctors.isEmpty ? defaultDoctors.first.id : _doctors.first.id)); }, icon: const Icon(Icons.person_add_alt_outlined), label: const Text('Add doctor alias')),
+        if (_doctorAliases.isEmpty) const Text('No saved doctor aliases.'),
+        for (final alias in _doctorAliases) ListTile(dense: true, title: Text(alias.alias), subtitle: Text(alias.doctorId), trailing: Row(mainAxisSize: MainAxisSize.min, children: [IconButton(tooltip: 'Edit doctor alias', icon: const Icon(Icons.edit_outlined), onPressed: () { Navigator.pop(context); _editDoctorAlias(alias); }), IconButton(tooltip: 'Remove doctor alias', icon: const Icon(Icons.delete_outline), onPressed: () async { await _aliasRepository.removeDoctorAlias(alias.alias); await _loadAliases(autoAi: true); if (context.mounted) Navigator.pop(context); })])),
+      ]))),
+      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
+    ));
+  }
+
+  Future<void> _editLocationAlias(LocationAlias alias) async {
+    final name = TextEditingController(text: alias.alias);
+    final location = TextEditingController(text: alias.location);
+    final code = TextEditingController(text: alias.stationCode ?? '');
+    final save = await showDialog<bool>(context: context, builder: (context) => AlertDialog(title: const Text('Edit location alias'), content: SizedBox(width: 420, child: Column(mainAxisSize: MainAxisSize.min, children: [TextField(controller: name, decoration: const InputDecoration(labelText: 'Alias')), TextField(controller: location, decoration: const InputDecoration(labelText: 'Location name')), TextField(controller: code, decoration: const InputDecoration(labelText: 'Verified Kerala code (optional)'))])), actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')), FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Save'))]));
+    if (save == true && name.text.trim().isNotEmpty && location.text.trim().isNotEmpty) {
+      final station = stationByCode(code.text.trim());
+      if (code.text.trim().isNotEmpty && station == null) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Station code is not verified.'))); }
+      else if (isDubai(name.text) || isDubai(location.text)) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Dubai is always excluded and cannot be mapped.'))); }
+      else { if (alias.alias.isNotEmpty && locationKey(name.text) != locationKey(alias.alias)) await _aliasRepository.removeLocation(alias.alias); final locationName = station?.name ?? location.text.trim(); final status = station != null ? CampaignLocationStatus.verified : (const LocationResolver().resolve(locationName).status == CampaignLocationStatus.outside || (alias.status == CampaignLocationStatus.outside && locationKey(locationName) == locationKey(alias.location)) ? CampaignLocationStatus.outside : CampaignLocationStatus.unknown); await _aliasRepository.saveLocation(LocationAlias(alias: name.text.trim(), location: locationName, stationCode: station?.code, status: status)); await _loadAliases(autoAi: true); }
+    }
+    name.dispose(); location.dispose(); code.dispose();
+  }
+
+  Future<void> _editDoctorAlias(DoctorAlias alias) async {
+    final name = TextEditingController(text: alias.alias);
+    var selected = alias.doctorId;
+    final save = await showDialog<bool>(context: context, builder: (context) => StatefulBuilder(builder: (context, setDialogState) => AlertDialog(title: const Text('Edit doctor alias'), content: SizedBox(width: 420, child: Column(mainAxisSize: MainAxisSize.min, children: [TextField(controller: name, decoration: const InputDecoration(labelText: 'Alias')), DropdownButton<String>(value: _doctors.any((d) => d.id == selected) ? selected : null, isExpanded: true, items: [for (final d in _doctors) DropdownMenuItem(value: d.id, child: Text(doctorDisplay(d.name)))], onChanged: (value) => setDialogState(() => selected = value ?? selected))])), actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')), FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Save'))])));
+    if (save == true && name.text.trim().isNotEmpty && _doctors.any((d) => d.id == selected)) { if (alias.alias.isNotEmpty && doctorKey(name.text) != doctorKey(alias.alias)) await _aliasRepository.removeDoctorAlias(alias.alias); await _aliasRepository.saveDoctorAlias(DoctorAlias(alias: name.text.trim(), doctorId: selected)); await _loadAliases(autoAi: true); }
+    name.dispose();
   }
 
   Widget _overview() {
@@ -1496,6 +1749,12 @@ class _TravelHomeState extends State<TravelHome> {
                     onPressed: _copyPendingTickets,
                     icon: const Icon(Icons.copy_all_outlined),
                     label: const Text('Copy pending'),
+                  ),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white54)),
+                    onPressed: _generateTravelPlan,
+                    icon: const Icon(Icons.route_outlined),
+                    label: const Text('Generate Travel Plan'),
                   ),
                 ],
               ),

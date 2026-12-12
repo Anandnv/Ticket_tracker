@@ -59,3 +59,11 @@ test('sanitizes patient and contact lines before sending to provider', async () 
   assert.ok(!user.includes('9876543210'));
   assert.ok(user.includes('Thrisur'));
 });
+
+
+test('configured auth is verified and rejected when the session is invalid', async () => {
+  const configured = { get: (key) => key === 'SUPABASE_URL' ? 'https://example.test' : (key === 'SUPABASE_ANON_KEY' ? 'public' : (key === 'OPENAI_API_KEY' ? 'test-only' : undefined)) };
+  const rejected = await handleRequest(request(understand), { env: configured, fetcher: async () => new Response('{}', { status: 401 }) });
+  assert.equal(rejected.status, 401);
+  assert.equal((await rejected.json()).code, 'auth');
+});
