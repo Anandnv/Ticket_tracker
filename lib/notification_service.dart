@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest_all.dart' as tz;
@@ -25,6 +26,8 @@ NotificationDetails ringingReminderDetails() => NotificationDetails(
         category: AndroidNotificationCategory.alarm,
         audioAttributesUsage: AudioAttributesUsage.alarm,
         playSound: false,
+        ongoing: true,
+        autoCancel: false,
         actions: const [
           AndroidNotificationAction(_stopAction, 'Stop'),
           AndroidNotificationAction(_snoozeAction, 'Snooze 10 min'),
@@ -349,6 +352,16 @@ class NotificationService {
     }
   }
 
+  /// Remove a pending occurrence without silencing an alarm already ringing.
+  Future<void> _cancelScheduledOnly(int id) async {
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      const channel = MethodChannel('dexterous.com/flutter/local_notifications');
+      await channel.invokeMethod<void>('cancelScheduledOnly', id);
+    } else {
+      await _plugin.cancel(id);
+    }
+  }
+
   Future<void> scheduleDailyReminder({
     required ReminderSettings settings,
     required int pendingCount,
@@ -358,12 +371,13 @@ class NotificationService {
       await initialize();
     }
     if (!_available) return;
-    // Replacing the next daily occurrence must not cancel a separate snooze.
-    await _plugin.cancel(_dailyReminderId);
     if (!settings.enabled) {
-      await _plugin.cancel(_dailyReminderId + _snoozeOffset);
+      await cancelDailyReminder();
       return;
     }
+    // Replacing the next daily occurrence must not silence a ringing alarm
+    // or cancel a separately scheduled snooze.
+    await _cancelScheduledOnly(_dailyReminderId);
 
     final title = pendingCount > 0
         ? 'Pending train tickets: $pendingCount'
@@ -486,11 +500,11 @@ class NotificationService {
     }
     if (!_available) return;
     final id = _ticketNotificationId(legId);
-    await _plugin.cancel(id);
     if (!reminder.enabled) {
-      await _plugin.cancel(id + _snoozeOffset);
+      await cancelTicketReminder(legId);
       return;
     }
+    await _cancelScheduledOnly(id);
 
     final scheduled = tz.TZDateTime(
       tz.local,

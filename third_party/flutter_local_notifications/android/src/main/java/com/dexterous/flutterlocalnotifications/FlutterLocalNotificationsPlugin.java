@@ -427,6 +427,18 @@ public class FlutterLocalNotificationsPlugin
     setProgress(notificationDetails, builder);
     setCategory(notificationDetails, builder);
     setTimeoutAfter(notificationDetails, builder);
+    if ("ringing_ticket_alarms_v2".equals(notificationDetails.channelId)) {
+      // Keep controls visible while the alarm is active. Some Android versions
+      // still permit a swipe, so the delete receiver restores the notification.
+      Intent dismissed = new Intent(context, AlarmDismissReceiver.class)
+          .setAction(AlarmDismissReceiver.ACTION_DISMISSED)
+          .putExtra(AlarmDismissReceiver.EXTRA_ID, notificationDetails.id);
+      int dismissFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+      if (VERSION.SDK_INT >= VERSION_CODES.M) dismissFlags |= PendingIntent.FLAG_IMMUTABLE;
+      builder.setOngoing(true).setAutoCancel(false).setOnlyAlertOnce(true)
+          .setDeleteIntent(PendingIntent.getBroadcast(
+              context, notificationDetails.id, dismissed, dismissFlags));
+    }
     Notification notification = builder.build();
     if (notificationDetails.additionalFlags != null
         && notificationDetails.additionalFlags.length > 0) {
@@ -1274,7 +1286,7 @@ public class FlutterLocalNotificationsPlugin
     }
     // Karunya fork: only our alarm channel starts independent audio playback.
     if ("ringing_ticket_alarms_v2".equals(notificationDetails.channelId)) {
-      AlarmPlaybackService.startForNotification(context, notificationDetails.id);
+      AlarmPlaybackService.startForNotification(context, notificationDetails.id, notification);
     }
   }
 
@@ -1488,6 +1500,9 @@ public class FlutterLocalNotificationsPlugin
       case CANCEL_METHOD:
         cancel(call, result);
         break;
+      case "cancelScheduledOnly":
+        cancelScheduledOnly(call, result);
+        break;
       case CANCEL_ALL_METHOD:
         cancelAllNotifications(result);
         break;
@@ -1584,6 +1599,16 @@ public class FlutterLocalNotificationsPlugin
           e.getMessage(),
           android.util.Log.getStackTraceString(e));
     }
+  }
+
+  // Refresh a future schedule without dismissing an already ringing alarm.
+  private void cancelScheduledOnly(MethodCall call, Result result) {
+    Integer id = call.arguments();
+    Intent intent = new Intent(applicationContext, ScheduledNotificationReceiver.class);
+    PendingIntent pendingIntent = getBroadcastPendingIntent(applicationContext, id, intent);
+    getAlarmManager(applicationContext).cancel(pendingIntent);
+    removeNotificationFromCache(applicationContext, id);
+    result.success(null);
   }
 
   private void cancel(MethodCall call, Result result) {
