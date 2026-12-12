@@ -12,6 +12,7 @@ dependencies:
   shared_preferences: ^2.5.3
   intl: ^0.20.2
   supabase_flutter: ^2.8.0
+  crypto: ^3.0.6
   flutter_local_notifications: ^17.2.0
   timezone: ^0.9.4
 

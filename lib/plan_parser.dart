@@ -1,15 +1,22 @@
 import 'models.dart';
+import 'travel_resolution.dart';
 
 class PlanParseResult {
   const PlanParseResult({
     required this.visits,
     required this.warnings,
     required this.monthLabel,
+    this.doctors = const [],
+    this.locationAliases = const [],
+    this.doctorAliases = const [],
   });
 
   final List<CampVisit> visits;
   final List<String> warnings;
   final String? monthLabel;
+  final List<DoctorRecord> doctors;
+  final List<LocationAlias> locationAliases;
+  final List<DoctorAlias> doctorAliases;
 }
 
 /// One doctor visit discovered in the source. Missing information stays null
@@ -21,6 +28,11 @@ class PlanImportEntry {
     required this.month,
     required this.year,
     required this.city,
+    this.doctorId,
+    this.doctorNeedsReview = false,
+    this.originalLocation,
+    this.locationResolution,
+    this.dateNeedsReview = false,
   });
 
   final String doctor;
@@ -28,6 +40,11 @@ class PlanImportEntry {
   final int? month;
   final int? year;
   final CampCity? city;
+  final String? doctorId;
+  final bool doctorNeedsReview;
+  final String? originalLocation;
+  final LocationResolution? locationResolution;
+  final bool dateNeedsReview;
 }
 
 /// An explicit route for an imported visit outside the automatic camp cities.
@@ -51,8 +68,10 @@ class PlanImportDraft {
 
   bool get needsYear => entries.any((entry) => entry.year == null);
   bool get needsMonth => entries.any((entry) => entry.month == null);
-  bool get needsLocations => entries.any((entry) => entry.city == null);
-  bool get needsDetails => needsYear || needsMonth || needsLocations;
+  bool get needsLocations => entries.any((entry) => entry.city == null && (entry.locationResolution == null || entry.locationResolution!.requiresReview));
+  bool get needsDoctors => entries.any((entry) => entry.doctorNeedsReview && entry.doctorId == null);
+  bool get needsDateReview => entries.any((entry) => entry.dateNeedsReview);
+  bool get needsDetails => needsYear || needsMonth || needsLocations || needsDoctors || needsDateReview;
 
   /// Builds a review only after all missing fields have been explicitly filled.
   PlanParseResult resolve({
@@ -60,27 +79,44 @@ class PlanImportDraft {
     int? defaultMonth,
     Map<int, CampCity> locations = const {},
     Map<int, ManualImportRoute> customRoutes = const {},
+    Map<int, DoctorRecord> doctors = const {},
+    Map<int, LocationResolution> resolvedLocations = const {},
+    Map<int, DateTime> confirmedDates = const {},
+    List<LocationAlias> locationAliases = const [],
+    List<DoctorAlias> doctorAliases = const [],
   }) {
     final visits = <CampVisit>[];
     final resultWarnings = [...warnings];
     final seen = <CampVisit>{};
     for (var i = 0; i < entries.length; i++) {
       final entry = entries[i];
-      final year = entry.year ?? defaultYear;
-      final month = entry.month ?? defaultMonth;
+      final dateChoice = confirmedDates[i];
+      final year = dateChoice?.year ?? entry.year ?? defaultYear;
+      final month = dateChoice?.month ?? entry.month ?? defaultMonth;
       final city = entry.city ?? locations[i];
       final customRoute = entry.city == null ? customRoutes[i] : null;
+      final selectedDoctor = doctors[i];
+      final doctorId = selectedDoctor?.id ?? entry.doctorId;
+      final doctorName = selectedDoctor?.name ?? entry.doctor;
+      if (entry.doctorNeedsReview && doctorId == null) {
+        throw FormatException('Choose or confirm a doctor for ${doctorDisplay(entry.doctor)}.');
+      }
+      if (entry.dateNeedsReview && dateChoice == null) {
+        throw FormatException('Confirm the imported date for ${doctorDisplay(entry.doctor)}.');
+      }
       if (year == null || year < 2000 || year > 2099) {
         throw const FormatException('Choose a year between 2000 and 2099 for dates missing a year.');
       }
       if (month == null || month < 1 || month > 12) {
         throw const FormatException('Choose a month for dates missing a month.');
       }
-      final date = DateTime(year, month, entry.day);
-      if (date.year != year || date.month != month || date.day != entry.day) {
-        throw FormatException('Invalid visit date for ${doctorDisplay(entry.doctor)}: ${entry.day}/$month/$year.');
+      final day = dateChoice?.day ?? entry.day;
+      final date = DateTime(year, month, day);
+      if (date.year != year || date.month != month || date.day != day) {
+        throw FormatException('Invalid visit date for ${doctorDisplay(entry.doctor)}: $day/$month/$year.');
       }
       late final CampVisit visit;
+      final resolution = resolvedLocations[i] ?? entry.locationResolution;
       if (customRoute != null) {
         final from = normalizeLocation(customRoute.from);
         final to = normalizeLocation(customRoute.to);
@@ -88,14 +124,27 @@ class PlanImportDraft {
           throw FormatException('Enter different From and To locations for ${doctorDisplay(entry.doctor)} on day ${entry.day}.');
         }
         visit = CampVisit(
-          doctor: entry.doctor, date: date, city: CampCity.custom,
+          doctor: doctorName, doctorId: doctorId, date: date, city: CampCity.custom,
           travelFrom: from, customPlace: to, includeReturn: customRoute.includeReturn,
+          originalLocation: entry.originalLocation,
         );
+      } else if (resolution != null && (resolution.status != CampaignLocationStatus.unknown || !resolution.requiresReview)) {
+        if (resolution.stationCode == 'TCR' || resolution.stationCode == 'TVC') {
+          visit = CampVisit(doctor: doctorName, doctorId: doctorId, date: date,
+              city: resolution.stationCode == 'TCR' ? CampCity.thrissur : CampCity.trivandrum,
+              originalLocation: entry.originalLocation ?? resolution.original);
+        } else {
+          visit = CampVisit(doctor: doctorName, doctorId: doctorId, date: date, city: CampCity.custom,
+              customPlace: resolution.location, travelFrom: 'TIR', includeReturn: !resolution.excluded,
+              originalLocation: entry.originalLocation ?? resolution.original, stationCode: resolution.stationCode,
+              locationStatus: resolution.status, locationConfirmed: resolution.source == 'confirmed' || resolution.status == CampaignLocationStatus.outside || resolution.excluded);
+        }
       } else {
         if (city == null || city == CampCity.custom) {
           throw FormatException('Choose a location for ${doctorDisplay(entry.doctor)} on day ${entry.day}.');
         }
-        visit = CampVisit(doctor: entry.doctor, date: date, city: city);
+        visit = CampVisit(doctor: doctorName, doctorId: doctorId, date: date, city: city,
+            originalLocation: entry.originalLocation);
       }
       if (!seen.add(visit)) {
         resultWarnings.add('Duplicate skipped: ${doctorDisplay(entry.doctor)} on ${visit.dateKey} (${visit.placeLabel}).');
@@ -128,7 +177,8 @@ class PlanImportDraft {
     final months = visits.map((v) => '${v.date.year}-${v.date.month}').toSet();
     final first = visits.first.date;
     final monthLabel = months.length == 1 ? '${_monthNames[first.month - 1]} ${first.year}' : null;
-    return PlanParseResult(visits: visits, warnings: resultWarnings, monthLabel: monthLabel);
+    return PlanParseResult(visits: visits, warnings: resultWarnings, monthLabel: monthLabel,
+        doctors: doctors.values.toList(), locationAliases: locationAliases, doctorAliases: doctorAliases);
   }
 }
 
@@ -199,6 +249,7 @@ PlanImportDraft analyzeTourPlan(String text) {
   final warnings = <String>[];
   final numberedVisit = RegExp(r'^\s*visit\s*#?\s*\d+', caseSensitive: false);
   CampCity? currentCity;
+  String? currentUnknownLocation;
 
   for (final rawLine in text.split(RegExp(r'\r?\n'))) {
     final line = rawLine.trim();
@@ -210,6 +261,7 @@ PlanImportDraft analyzeTourPlan(String text) {
     if (doctors.isEmpty && !isVisitLine) {
       if (cities.length == 1) {
         currentCity = cities.single;
+        currentUnknownLocation = null;
         continue;
       }
       // Do not carry a previous city into an unknown or ambiguous section.
@@ -219,6 +271,8 @@ PlanImportDraft analyzeTourPlan(String text) {
           RegExp(r'^[A-Za-z][A-Za-z .()/&\-]{0,79}:?\s*$').hasMatch(line);
       if (cities.length > 1 || unknownLabel) {
         currentCity = null;
+        currentUnknownLocation = unknownLabel && !line.toLowerCase().contains('visit')
+            ? normalizeLocation(line.replaceAll(RegExp(r':\s*$'), '')) : null;
       }
     }
 
@@ -284,8 +338,18 @@ PlanImportDraft analyzeTourPlan(String text) {
           .replaceAll(RegExp(r'\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b', caseSensitive: false), '');
     }
     final unknownSuffix = cities.isEmpty && RegExp(r'[A-Za-z]').hasMatch(betweenDateAndDoctor);
-    if (unknownPrefix || unknownSuffix) currentCity = null;
+    String? inlineLocation;
+    if (unknownPrefix) {
+      inlineLocation = normalizeLocation(content.substring(0, dateStart ?? 0).replaceAll(RegExp(r'^[\s,:;–-]+|[\s,:;–-]+$'), ''));
+    } else if (unknownSuffix) {
+      inlineLocation = normalizeLocation(betweenDateAndDoctor.replaceAll(RegExp(r'^[\s,:;–-]+|[\s,:;–-]+$'), ''));
+    }
+    if (unknownPrefix || unknownSuffix) {
+      currentCity = null;
+      currentUnknownLocation = inlineLocation;
+    }
     final city = cities.length == 1 ? cities.single : (cities.isEmpty ? currentCity : null);
+    final originalLocation = cities.isNotEmpty ? null : (inlineLocation ?? currentUnknownLocation);
     for (final match in doctors) {
       final doctor = normalizeDoctorName(match.group(1)!);
       if (doctor.isEmpty) continue;
@@ -295,6 +359,7 @@ PlanImportDraft analyzeTourPlan(String text) {
         month: month ?? globalMonth,
         year: year,
         city: city,
+        originalLocation: originalLocation,
       ));
     }
   }

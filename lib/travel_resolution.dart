@@ -111,7 +111,7 @@ const _outsideLocations = <String>{
   'mysuru', 'mysore', 'pune', 'kolkata', 'goa', 'ahmedabad', 'jaipur', 'lucknow',
   'chandigarh', 'nagpur', 'indore', 'bhopal', 'surat', 'patna', 'visakhapatnam',
   'vijayawada', 'tirupati', 'salem', 'madurai', 'erode', 'trichy', 'tiruchirappalli',
-  'nagercoil', 'kanyakumari', 'ooty', 'udhagamandalam', 'abu dhabi', 'sharjah',
+  'nagercoil', 'kanyakumari', 'ooty', 'udhagamandalam', 'mahe', 'abu dhabi', 'sharjah',
 };
 
 bool isDubai(String raw) => RegExp(r'(^|[^a-z])(?:dubai|dubayy|dxb)(?=$|[^a-z])').hasMatch(raw.toLowerCase());

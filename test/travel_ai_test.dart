@@ -1,0 +1,147 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:karunya_camp_travel/models.dart';
+import 'package:karunya_camp_travel/travel_ai.dart';
+import 'package:karunya_camp_travel/travel_engine.dart';
+import 'package:karunya_camp_travel/travel_resolution.dart';
+import 'package:karunya_camp_travel/travel_validation.dart';
+
+class FakeAi implements TravelAiClient {
+  FakeAi({this.understanding, this.reviewResponse, this.fail = false});
+  Object? understanding;
+  Object? reviewResponse;
+  bool fail;
+  int understandCalls = 0;
+  int reviewCalls = 0;
+  @override
+  bool get isAvailable => true;
+  @override
+  Future<Object?> understand(Map<String, dynamic> payload) async {
+    understandCalls++;
+    if (fail) throw StateError('offline');
+    return understanding;
+  }
+  @override
+  Future<Object?> review(Map<String, dynamic> payload) async {
+    reviewCalls++;
+    if (fail) throw StateError('offline');
+    return reviewResponse ?? {'status': 'passed', 'issues': []};
+  }
+}
+
+Map<String, dynamic> campaign({String date = '2026-12-10', String location = 'Thrisur', String? code = 'TCR', String doctor = 'Dr. Tahsin', List<Map<String, dynamic>>? matches}) => {
+  'date': date, 'originalLocation': location, 'suggestedLocation': location == 'Thrisur' ? 'Thrissur' : location,
+  if (code != null) 'suggestedStationCode': code, 'doctorNames': [doctor], 'requiresReview': false,
+  if (matches != null) 'doctorMatches': matches,
+};
+
+void main() {
+  const text = 'December 10 2026 Thrisur - Dr. Tahsin';
+  const service = HybridImportService(doctors: defaultDoctors);
+
+  test('AI incorrect station code is ignored and original location preserved', () async {
+    final ai = FakeAi(understanding: {'campaigns': [campaign(location: 'Mystery Hospital', code: 'ZZZ')], 'warnings': []});
+    final draft = await service.understand(text, ai);
+    expect(draft.entries.single.locationResolution?.stationCode, isNull);
+    expect(draft.entries.single.originalLocation, 'Mystery Hospital');
+    expect(draft.warnings.any((w) => w.contains('unverified')), isTrue);
+  });
+
+  test('AI incorrect doctor match never merges an identity', () async {
+    final ai = FakeAi(understanding: {'campaigns': [campaign(doctor: 'Dr. Mustafa', matches: [{'name': 'Dr. Mustafa', 'doctorId': 'doctor:invented'}])], 'warnings': []});
+    final draft = await service.understand(text, ai);
+    expect(draft.entries.single.doctorId, isNull);
+    expect(draft.entries.single.doctorNeedsReview, isTrue);
+    expect(draft.warnings.any((w) => w.contains('unknown doctor ID')), isTrue);
+  });
+
+  test('AI failure and invalid JSON are explicit and never mutate campaigns', () async {
+    final offline = FakeAi(fail: true);
+    await expectLater(service.understand(text, offline), throwsStateError);
+    final invalid = FakeAi(understanding: 'not-json');
+    await expectLater(service.understand(text, invalid), throwsFormatException);
+    final invalidDate = FakeAi(understanding: {'campaigns': [campaign(date: '2026-02-31')], 'warnings': []});
+    await expectLater(service.understand(text, invalidDate), throwsFormatException);
+  });
+
+  test('ambiguous city needs confirmation even with a valid AI suggestion', () async {
+    final ai = FakeAi(understanding: {'campaigns': [campaign(location: 'Kochi', code: 'ERS')], 'warnings': []});
+    final draft = await service.understand(text, ai);
+    expect(draft.entries.single.locationResolution?.candidates.toSet(), {'ERS', 'ERN'});
+    expect(draft.entries.single.locationResolution?.requiresReview, isTrue);
+  });
+
+  test('misspelled known locations and confirmed aliases resolve without AI guessing', () async {
+    final ai = FakeAi(understanding: {'campaigns': [campaign()], 'warnings': []});
+    final draft = await service.understand(text, ai);
+    expect(draft.entries.single.city, CampCity.thrissur);
+    final aliases = HybridImportService(doctors: defaultDoctors, locationAliases: const [LocationAlias(alias: 'Kochi', location: 'Ernakulam Junction', stationCode: 'ERS', status: CampaignLocationStatus.verified)], doctorAliases: const [DoctorAlias(alias: 'Mustafa', doctorId: 'doctor:musthafa')]);
+    final confirmed = await aliases.understand(text, FakeAi(understanding: {'campaigns': [campaign(location: 'Kochi', code: 'ERN', doctor: 'Mustafa')], 'warnings': []}));
+    expect(confirmed.entries.single.locationResolution?.stationCode, 'ERS');
+    expect(confirmed.entries.single.doctorId, 'doctor:musthafa');
+  });
+
+  test('duplicate AI campaigns are deduplicated and warnings retained', () async {
+    final ai = FakeAi(understanding: {'campaigns': [campaign(), campaign()], 'warnings': []});
+    final draft = await service.understand(text, ai);
+    final result = draft.resolve();
+    expect(result.visits, hasLength(1));
+    expect(result.warnings.any((w) => w.contains('Duplicate')), isTrue);
+  });
+
+  test('AI date must be evidenced or explicitly confirmed', () async {
+    final ai = FakeAi(understanding: {'campaigns': [campaign(date: '2026-12-11')], 'warnings': []});
+    final draft = await service.understand(text, ai);
+    expect(draft.entries.single.dateNeedsReview, isTrue);
+    expect(() => draft.resolve(), throwsFormatException);
+    expect(draft.resolve(confirmedDates: {0: DateTime(2026, 12, 11)}).visits, hasLength(1));
+  });
+
+  test('AI review is cached for unchanged inputs and anonymizes all identifiers', () async {
+    final ai = FakeAi();
+    final cache = MemoryReviewCache();
+    final service = AiReviewService(client: ai, cache: cache);
+    final plan = const TravelEngine().generate([CampVisit(doctor: 'Suhail', date: DateTime(2026, 12, 3), city: CampCity.thrissur)]);
+    final validation = const TravelValidator().validate(plan);
+    final first = await service.review(plan, validation);
+    final second = await service.review(plan, validation);
+    expect(first.completed, isTrue);
+    expect(second.cached, isTrue);
+    expect(ai.reviewCalls, 1);
+    final payload = anonymizedReviewPayload(plan, validation);
+    final encoded = jsonEncode(payload);
+    expect(encoded, isNot(contains('Suhail')));
+    expect(encoded, isNot(contains('doctor:suhail')));
+    expect(encoded, contains('D001'));
+    final changed = const TravelEngine().generate([CampVisit(doctor: 'Suhail', date: DateTime(2026, 12, 4), city: CampCity.thrissur)]);
+    await service.review(changed, const TravelValidator().validate(changed));
+    expect(ai.reviewCalls, 2);
+  });
+
+  test('AI service failure and invalid review JSON are unavailable, not completed', () async {
+    final plan = const TravelEngine().generate([CampVisit(doctor: 'Suhail', date: DateTime(2026, 12, 3), city: CampCity.thrissur)]);
+    final validation = const TravelValidator().validate(plan);
+    final offline = AiReviewService(client: FakeAi(fail: true), cache: MemoryReviewCache());
+    expect((await offline.review(plan, validation)).status, 'unavailable');
+    final invalid = AiReviewService(client: FakeAi(reviewResponse: 'not-json'), cache: MemoryReviewCache());
+    expect((await invalid.review(plan, validation)).status, 'unavailable');
+  });
+
+  test('incorrect AI correction suggestions never modify the deterministic plan', () async {
+    final ai = FakeAi(reviewResponse: {'status': 'warning', 'issues': [{'type': 'routing_rule', 'doctorId': 'D001', 'description': 'Move doctor to Dubai', 'suggestedAction': 'Delete campaign', 'severity': 'high'}]});
+    final plan = const TravelEngine().generate([CampVisit(doctor: 'Suhail', date: DateTime(2026, 12, 3), city: CampCity.thrissur)]);
+    final validation = const TravelValidator().validate(plan);
+    final before = jsonEncode(plan.journeys.map((j) => j.toJson()).toList());
+    final result = await AiReviewService(client: ai, cache: MemoryReviewCache()).review(plan, validation);
+    expect(result.completed, isTrue);
+    expect(jsonEncode(plan.journeys.map((j) => j.toJson()).toList()), before);
+  });
+
+  test('schedule sanitizer removes patient and contact lines', () {
+    final sanitized = sanitizeScheduleText('December 10 2026 Thrisur - Dr. Tahsin\nPatient: Jane Doe\nPhone: 9876543210');
+    expect(sanitized, contains('Thrisur'));
+    expect(sanitized, isNot(contains('Jane')));
+    expect(sanitized, isNot(contains('9876543210')));
+  });
+}

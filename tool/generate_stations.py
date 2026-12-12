@@ -41,6 +41,22 @@ def main():
     lines += ['};', '']
     (ROOT / 'lib/kerala_stations.dart').write_text('\n'.join(lines))
 
+    migration = ROOT / 'supabase/migrations/20261212090000_hybrid_travel_mappings_and_cache.sql'
+    if migration.exists():
+        text = migration.read_text()
+        start = '-- BEGIN GENERATED STATION ROWS'
+        end = '-- END GENERATED STATION ROWS'
+        if start in text and end in text:
+            rows = []
+            for station in DATA['stations']:
+                code = station['code'].replace("'", "''")
+                name = station['name'].replace("'", "''")
+                rows.append(f"  ('{code}', '{name}')")
+            before, rest = text.split(start, 1)
+            _, after = rest.split(end, 1)
+            sql = 'insert into public.kerala_stations (code, name) values\n' + ',\n'.join(rows) + '\non conflict (code) do update set name = excluded.name;'
+            migration.write_text(before + start + '\n' + sql + '\n' + end + after)
+
     edge = ROOT / 'supabase/functions/travel-ai/index.ts'
     if edge.exists():
         text = edge.read_text()
