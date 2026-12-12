@@ -1,10 +1,110 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest_all.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
+
+// Android's FLAG_INSISTENT asks the system to repeat the alarm sound until
+// the notification is dismissed. Device/notification settings can override it.
+const _alarmChannelId = 'ringing_ticket_alarms_v1';
+const _snoozeAction = 'snooze_10_minutes';
+const _stopAction = 'stop_alarm';
+const _snoozeOffset = 100000;
+
+@visibleForTesting
+NotificationDetails ringingReminderDetails() => NotificationDetails(
+      android: AndroidNotificationDetails(
+        _alarmChannelId,
+        'Ringing travel reminders',
+        channelDescription: 'Alarm sounds for daily and ticket reminders.',
+        importance: Importance.max,
+        priority: Priority.max,
+        icon: '@mipmap/ic_launcher',
+        category: AndroidNotificationCategory.alarm,
+        audioAttributesUsage: AudioAttributesUsage.alarm,
+        sound: const UriAndroidNotificationSound('content://settings/system/alarm_alert'),
+        additionalFlags: Int32List.fromList([4]), // Notification.FLAG_INSISTENT
+        actions: const [
+          AndroidNotificationAction(_stopAction, 'Stop'),
+          AndroidNotificationAction(_snoozeAction, 'Snooze 10 min'),
+        ],
+      ),
+    );
+
+String _alarmPayload(int originalId, String title, String body) => jsonEncode({
+      'id': originalId,
+      'title': title,
+      'body': body,
+    });
+
+/// Notification actions can run in a background Flutter engine when the app
+/// is not open. The plugin cancels the currently sounding notification first.
+@pragma('vm:entry-point')
+void reminderActionBackground(NotificationResponse response) {
+  _handleReminderAction(response);
+}
+
+Future<void> _handleReminderAction(NotificationResponse response) async {
+  if (response.actionId != _snoozeAction || response.payload == null) return;
+  try {
+    final payload = jsonDecode(response.payload!);
+    if (payload is! Map || payload['id'] is! int ||
+        payload['title'] is! String || payload['body'] is! String) {
+      throw const FormatException('Invalid reminder payload');
+    }
+    final id = payload['id'] as int;
+    // Snoozes use a separate ID, so the next daily alarm remains scheduled.
+    final plugin = FlutterLocalNotificationsPlugin();
+    tz.initializeTimeZones();
+    final when = tz.TZDateTime.now(tz.UTC).add(const Duration(minutes: 10));
+    final android = plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+    var exact = false;
+    try {
+      exact = await android?.canScheduleExactNotifications() ?? false;
+    } catch (error) {
+      debugPrint('Could not check exact alarm access for snooze: $error');
+    }
+    await scheduleReminderWithFallback(
+      preferredMode: exact ? AndroidScheduleMode.alarmClock : AndroidScheduleMode.inexactAllowWhileIdle,
+      schedule: (mode) => plugin.zonedSchedule(
+        id + _snoozeOffset,
+        payload['title'] as String,
+        payload['body'] as String,
+        when,
+        ringingReminderDetails(),
+        payload: response.payload,
+        androidScheduleMode: mode,
+        uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime,
+      ),
+      onFailure: (mode, error) => debugPrint('Failed to schedule snooze ($mode): $error'),
+    );
+  } catch (error) {
+    debugPrint('Could not snooze reminder: $error');
+    // The action has already dismissed the alarm. Leave a visible warning
+    // instead of silently implying that another reminder was scheduled.
+    try {
+      await FlutterLocalNotificationsPlugin().show(
+        response.id ?? 1002,
+        'Could not snooze reminder',
+        'Open the app and set another reminder.',
+        const NotificationDetails(
+          android: AndroidNotificationDetails(
+            'reminder_errors_v1',
+            'Reminder errors',
+            importance: Importance.high,
+            priority: Priority.high,
+            icon: '@mipmap/ic_launcher',
+          ),
+        ),
+      );
+    } catch (warningError) {
+      debugPrint('Could not display snooze error: $warningError');
+    }
+  }
+}
 
 class ReminderSettings {
   const ReminderSettings({
@@ -99,10 +199,6 @@ class NotificationService {
   static final NotificationService instance = NotificationService._();
 
   static const int _dailyReminderId = 1001;
-  static const String _channelId = 'pending_ticket_reminders';
-  static const String _channelName = 'Pending ticket reminders';
-  static const String _channelDescription =
-      'Daily reminders for pending camp travel tickets.';
 
   static const String _kEnabled = 'reminder.enabled';
   static const String _kHour = 'reminder.hour';
@@ -124,7 +220,11 @@ class NotificationService {
     try {
       const android = AndroidInitializationSettings('@mipmap/ic_launcher');
       const settings = InitializationSettings(android: android);
-      await _plugin.initialize(settings);
+      await _plugin.initialize(
+        settings,
+        onDidReceiveNotificationResponse: _handleReminderAction,
+        onDidReceiveBackgroundNotificationResponse: reminderActionBackground,
+      );
       await _configureLocalTimeZone();
       _available = true;
     } catch (e) {
@@ -258,8 +358,12 @@ class NotificationService {
       await initialize();
     }
     if (!_available) return;
-    await cancelDailyReminder();
-    if (!settings.enabled) return;
+    // Replacing the next daily occurrence must not cancel a separate snooze.
+    await _plugin.cancel(_dailyReminderId);
+    if (!settings.enabled) {
+      await _plugin.cancel(_dailyReminderId + _snoozeOffset);
+      return;
+    }
 
     final title = pendingCount > 0
         ? 'Pending train tickets: $pendingCount'
@@ -269,16 +373,7 @@ class NotificationService {
         : 'No pending camp travel tickets right now.';
 
     final scheduled = _nextInstanceOfTime(settings.hour, settings.minute);
-    const details = NotificationDetails(
-      android: AndroidNotificationDetails(
-        _channelId,
-        _channelName,
-        channelDescription: _channelDescription,
-        importance: Importance.high,
-        priority: Priority.high,
-        icon: '@mipmap/ic_launcher',
-      ),
-    );
+    final details = ringingReminderDetails();
 
     final scheduleMode = await _preferredAndroidScheduleMode();
     _logScheduleDiagnostic('Daily reminder requested for $scheduled (${tz.local.name}), preferred mode: $scheduleMode');
@@ -291,6 +386,7 @@ class NotificationService {
           body,
           scheduled,
           details,
+          payload: _alarmPayload(_dailyReminderId, title, body),
           androidScheduleMode: mode,
           uiLocalNotificationDateInterpretation:
               UILocalNotificationDateInterpretation.absoluteTime,
@@ -321,24 +417,19 @@ class NotificationService {
         ? 'You have $pendingCount pending ticket${pendingCount == 1 ? '' : 's'} to book.'
         : 'No pending camp travel tickets right now.';
 
-    const details = NotificationDetails(
-      android: AndroidNotificationDetails(
-        _channelId,
-        _channelName,
-        channelDescription: _channelDescription,
-        importance: Importance.high,
-        priority: Priority.high,
-        icon: '@mipmap/ic_launcher',
-      ),
-    );
+    final details = ringingReminderDetails();
 
-    await _plugin.show(_dailyReminderId + 1, title, body, details);
+    await _plugin.show(
+      _dailyReminderId + 1, title, body, details,
+      payload: _alarmPayload(_dailyReminderId + 1, title, body),
+    );
   }
 
   Future<void> cancelDailyReminder() async {
     if (!_available) return;
     try {
       await _plugin.cancel(_dailyReminderId);
+      await _plugin.cancel(_dailyReminderId + _snoozeOffset);
     } catch (_) {
       // Ignore.
     }
@@ -396,7 +487,10 @@ class NotificationService {
     if (!_available) return;
     final id = _ticketNotificationId(legId);
     await _plugin.cancel(id);
-    if (!reminder.enabled) return;
+    if (!reminder.enabled) {
+      await _plugin.cancel(id + _snoozeOffset);
+      return;
+    }
 
     final scheduled = tz.TZDateTime(
       tz.local,
@@ -412,17 +506,10 @@ class NotificationService {
       return;
     }
 
-    const details = NotificationDetails(
-      android: AndroidNotificationDetails(
-        _channelId,
-        _channelName,
-        channelDescription: _channelDescription,
-        importance: Importance.max,
-        priority: Priority.high,
-        icon: '@mipmap/ic_launcher',
-      ),
-    );
+    final details = ringingReminderDetails();
 
+    final title = 'Ticket reminder: $doctorName';
+    final body = '$route on ${travelDate.day}/${travelDate.month}/${travelDate.year} is still pending booking.';
     final scheduleMode = await _preferredAndroidScheduleMode();
     _logScheduleDiagnostic('Ticket reminder requested for $scheduled (${tz.local.name}), preferred mode: $scheduleMode');
     try {
@@ -430,10 +517,11 @@ class NotificationService {
         preferredMode: scheduleMode,
         schedule: (mode) => _plugin.zonedSchedule(
           id,
-          'Ticket reminder: $doctorName',
-          '$route on ${travelDate.day}/${travelDate.month}/${travelDate.year} is still pending booking.',
+          title,
+          body,
           scheduled,
           details,
+          payload: _alarmPayload(id, title, body),
           androidScheduleMode: mode,
           uiLocalNotificationDateInterpretation:
               UILocalNotificationDateInterpretation.absoluteTime,
@@ -450,7 +538,9 @@ class NotificationService {
   Future<void> cancelTicketReminder(String legId) async {
     if (!_available) return;
     try {
-      await _plugin.cancel(_ticketNotificationId(legId));
+      final id = _ticketNotificationId(legId);
+      await _plugin.cancel(id);
+      await _plugin.cancel(id + _snoozeOffset);
     } catch (_) {
       // Ignore.
     }

@@ -335,3 +335,10 @@ This file tracks changes made on each commit/push/PR for this repository.
 - Scroll the month dropdown to December before selecting it in the import widget test, so the test does not assume an off-screen dropdown item has already been built.
 - Flutter/Dart are unavailable in this sandbox; the widget test and full suite require CI or local verification.
 - Follow-up: use an unrestricted finder while scrolling, since `.last` itself can throw when December has not yet been built.
+
+### Alarm-style daily and ticket reminders
+
+- Updated both daily and per-ticket Android reminders to request the system alarm tone, alarm audio usage and a repeating notification sound, with Stop and 10-minute Snooze notification actions. The test button uses the same alarm channel.
+- Snoozes use separate schedule IDs so they do not overwrite the next recurring daily reminder; disabling/removing reminders, booking a ticket (including after cloud updates) or explicitly editing its time cancels the corresponding snooze. The notification action receiver works without opening the app UI and attempts a visible warning if snooze scheduling fails.
+- Use a new Android notification channel so earlier channel sound settings do not silently prevent the change. Updated reminder UI and README with settings and limitations. This is alarm-style notification behavior, not a guaranteed full-screen clock alarm; Android sound, exact timing, repetition, background actions and reboot behavior depend on the device and settings.
+- Validation in this sandbox: Dart syntax and Android manifest XML checks only; Flutter/Dart and an Android device are unavailable. Analyzer, tests, both reminder types, test alarm, Stop/Snooze, lock screen, app-closed, reboot and OnePlus/ColorOS behavior must be verified before relying on the alarms.
