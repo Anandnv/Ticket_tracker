@@ -24,3 +24,4 @@ flutter:
   uses-material-design: true
   assets:
     - assets/icon/app_icon.png
+    - assets/data/kerala_stations.json

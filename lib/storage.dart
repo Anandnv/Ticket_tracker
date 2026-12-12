@@ -90,6 +90,7 @@ class AppState {
   static String _normalizeLegIdKey(String key) {
     final parts = key.split('|');
     if (parts.length != 3) return key;
+    if (parts[0].startsWith('doctor:')) return key;
     final doctor = normalizeDoctorName(parts[0]);
     final route = parts[1];
     final date = parts[2];

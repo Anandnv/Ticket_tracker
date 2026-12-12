@@ -13,6 +13,9 @@ extension CampCityLabel on CampCity {
       };
 }
 
+/// The interpretation of a campaign location. Null is a legacy/manual route.
+enum CampaignLocationStatus { verified, outside, unknown, excluded }
+
 /// A single doctor visit. Custom visits have an explicit, independent route.
 class CampVisit {
   const CampVisit({
@@ -22,6 +25,11 @@ class CampVisit {
     this.customPlace,
     this.travelFrom,
     this.includeReturn = false,
+    this.doctorId,
+    this.originalLocation,
+    this.stationCode,
+    this.locationStatus,
+    this.locationConfirmed = false,
   });
 
   final String doctor;
@@ -30,10 +38,16 @@ class CampVisit {
   final String? customPlace;
   final String? travelFrom;
   final bool includeReturn;
+  final String? doctorId;
+  final String? originalLocation;
+  final String? stationCode;
+  final CampaignLocationStatus? locationStatus;
+  final bool locationConfirmed;
 
   bool get isManualRoute => city == CampCity.custom;
+  bool get isCampaignRoute => isManualRoute && locationStatus != null;
   String get placeLabel => isManualRoute ? (customPlace ?? '') : city.label;
-  String get stationLabel => isManualRoute ? placeLabel : city.station;
+  String get stationLabel => isManualRoute ? (stationCode ?? placeLabel) : city.station;
   String get dateKey => _dateKey(date);
 
   Map<String, dynamic> toJson() => {
@@ -43,6 +57,11 @@ class CampVisit {
         if (isManualRoute) 'customPlace': customPlace,
         if (isManualRoute) 'travelFrom': travelFrom,
         if (isManualRoute) 'includeReturn': includeReturn,
+        if (doctorId != null) 'doctorId': doctorId,
+        if (originalLocation != null) 'originalLocation': originalLocation,
+        if (stationCode != null) 'stationCode': stationCode,
+        if (locationStatus != null) 'locationStatus': locationStatus!.name,
+        if (locationConfirmed) 'locationConfirmed': true,
       };
 
   factory CampVisit.fromJson(Map<String, dynamic> json) {
@@ -64,6 +83,20 @@ class CampVisit {
     if (city == CampCity.custom && json['includeReturn'] is! bool) {
       throw const FormatException('A manual visit needs a valid return-ticket choice.');
     }
+    final statusName = json['locationStatus'];
+    final status = statusName == null ? null : CampaignLocationStatus.values
+        .where((value) => value.name == statusName).firstOrNull;
+    if (statusName != null && status == null) {
+      throw FormatException('Unknown campaign location status: $statusName');
+    }
+    final doctorId = json['doctorId'];
+    if (doctorId != null && (doctorId is! String || doctorId.trim().isEmpty)) {
+      throw const FormatException('Invalid doctor ID.');
+    }
+    final code = json['stationCode'];
+    if (code != null && (code is! String || !RegExp(r'^[A-Za-z]{1,6}$').hasMatch(code))) {
+      throw const FormatException('Invalid station code format.');
+    }
     return CampVisit(
       doctor: normalizeDoctorName(json['doctor'] as String? ?? ''),
       date: dateOnly(DateTime.parse(json['date'] as String)),
@@ -71,6 +104,11 @@ class CampVisit {
       customPlace: city == CampCity.custom ? place : null,
       travelFrom: city == CampCity.custom ? from : null,
       includeReturn: city == CampCity.custom && json['includeReturn'] == true,
+      doctorId: doctorId as String?,
+      originalLocation: json['originalLocation'] as String?,
+      stationCode: code == null ? null : (code as String).toUpperCase(),
+      locationStatus: status,
+      locationConfirmed: json['locationConfirmed'] == true,
     );
   }
 
@@ -81,22 +119,42 @@ class CampVisit {
         customPlace: customPlace,
         travelFrom: travelFrom,
         includeReturn: includeReturn,
+        doctorId: doctorId,
+        originalLocation: originalLocation,
+        stationCode: stationCode,
+        locationStatus: locationStatus,
+        locationConfirmed: locationConfirmed,
       );
 
-  /// Identity of a visit excludes the optional return setting so it can be edited.
-  bool sameVisit(CampVisit other) =>
-      doctor == other.doctor && dateKey == other.dateKey && city == other.city &&
-      (!isManualRoute ||
-          (placeLabel.toUpperCase() == other.placeLabel.toUpperCase() &&
-              (travelFrom ?? '').toUpperCase() == (other.travelFrom ?? '').toUpperCase()));
+  String get identityDoctor => doctorId ?? doctor;
+  String get locationIdentity => !isManualRoute ? city.station :
+      (isCampaignRoute && stationCode != null ? stationCode! : placeLabel.toUpperCase());
+
+  /// Identity excludes the optional return setting so it can be edited.
+  bool sameVisit(CampVisit other) {
+    if (dateKey != other.dateKey) return false;
+    if (doctorId != null && other.doctorId != null) {
+      if (doctorId != other.doctorId) return false;
+    } else if (doctor != other.doctor) {
+      return false;
+    }
+    if (isManualRoute != other.isManualRoute) return false;
+    if (isManualRoute && isCampaignRoute != other.isCampaignRoute) return false;
+    if (isManualRoute && isCampaignRoute) return locationIdentity == other.locationIdentity;
+    if (isManualRoute) {
+      return locationIdentity == other.locationIdentity &&
+          (travelFrom ?? '').toUpperCase() == (other.travelFrom ?? '').toUpperCase();
+    }
+    return city == other.city;
+  }
 
   @override
   bool operator ==(Object other) => other is CampVisit && sameVisit(other);
 
   @override
   int get hashCode => Object.hash(doctor, dateKey, city,
-      isManualRoute ? placeLabel.toUpperCase() : null,
-      isManualRoute ? (travelFrom ?? '').toUpperCase() : null);
+      isManualRoute ? locationIdentity : null,
+      isManualRoute && !isCampaignRoute ? (travelFrom ?? '').toUpperCase() : null);
 
   @override
   String toString() => 'CampVisit($doctor, $dateKey, $placeLabel)';
@@ -138,7 +196,7 @@ String normalizeDoctorName(String raw) {
       .replaceFirst(RegExp(r'^(Dr\.?\s*)+', caseSensitive: false), '')
       .trim();
   // Strip trailing possessive "'s" (e.g. "Suhail's" from headings/copied text).
-  name = name.replaceFirst(RegExp(r"'s$", caseSensitive: false), '');
+  name = name.replaceFirst(RegExp(r"['’]s$", caseSensitive: false), '');
   name = name.replaceAll(RegExp(r'\s+'), ' ').trim();
   if (name.isEmpty) return '';
   // Title-case each space-separated token; preserve internal hyphens/apostrophes.

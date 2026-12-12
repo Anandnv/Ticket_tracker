@@ -1,0 +1,1064 @@
+{
+  "version": 1,
+  "source": "Indian Railways station directory (DataMeet mirror), snapshot e0c538a1e41ae5eace454d2818902e1065608e16; Kerala state records plus geographically verified Kerala entries",
+  "stations": [
+    {
+      "code": "AAM",
+      "name": "Angadippuram",
+      "aliases": []
+    },
+    {
+      "code": "AFK",
+      "name": "Angamaly",
+      "aliases": [
+        "Angamali"
+      ]
+    },
+    {
+      "code": "ALLP",
+      "name": "Alappuzha",
+      "aliases": [
+        "Alappuzha Railway Station",
+        "Alleppey"
+      ]
+    },
+    {
+      "code": "AMLR",
+      "name": "Amala Nagar",
+      "aliases": []
+    },
+    {
+      "code": "AMPA",
+      "name": "Ambalapuzha",
+      "aliases": [
+        "Ambalappuzha"
+      ]
+    },
+    {
+      "code": "AMVA",
+      "name": "Amaravila Halt",
+      "aliases": []
+    },
+    {
+      "code": "AMY",
+      "name": "Akathumuri",
+      "aliases": []
+    },
+    {
+      "code": "AROR",
+      "name": "Aroor Halt",
+      "aliases": []
+    },
+    {
+      "code": "AVS",
+      "name": "Auvaneeswaram",
+      "aliases": []
+    },
+    {
+      "code": "AWY",
+      "name": "Aluva",
+      "aliases": [
+        "Aluva Railway Station",
+        "Alwaye"
+      ]
+    },
+    {
+      "code": "BDJ",
+      "name": "Vadakara",
+      "aliases": [
+        "Badagara",
+        "Vatakara"
+      ]
+    },
+    {
+      "code": "BFR",
+      "name": "Bekal Fort",
+      "aliases": []
+    },
+    {
+      "code": "BPZA",
+      "name": "Bharathapuzha H",
+      "aliases": []
+    },
+    {
+      "code": "BRAM",
+      "name": "Balaramapuram",
+      "aliases": []
+    },
+    {
+      "code": "CAN",
+      "name": "Kannur",
+      "aliases": [
+        "Cannanore",
+        "Kannur Railway Station"
+      ]
+    },
+    {
+      "code": "CDRA",
+      "name": "Chandera",
+      "aliases": []
+    },
+    {
+      "code": "CGV",
+      "name": "Chingavanam",
+      "aliases": []
+    },
+    {
+      "code": "CGY",
+      "name": "Changanassery",
+      "aliases": [
+        "Changanacherry",
+        "Changanaseri"
+      ]
+    },
+    {
+      "code": "CHPD",
+      "name": "Cheppad Halt",
+      "aliases": []
+    },
+    {
+      "code": "CHV",
+      "name": "Charvattur",
+      "aliases": []
+    },
+    {
+      "code": "CKI",
+      "name": "Chalakudy",
+      "aliases": [
+        "Chalakudi"
+      ]
+    },
+    {
+      "code": "CLMD",
+      "name": "Chullimada",
+      "aliases": []
+    },
+    {
+      "code": "CLT",
+      "name": "Kozhikode",
+      "aliases": [
+        "Calicut",
+        "Kozhikode Railway Station"
+      ]
+    },
+    {
+      "code": "CMC",
+      "name": "Chemancheri",
+      "aliases": []
+    },
+    {
+      "code": "CNGR",
+      "name": "Chengannur",
+      "aliases": [
+        "Chengannur Railway Station"
+      ]
+    },
+    {
+      "code": "CQA",
+      "name": "Cherukara",
+      "aliases": []
+    },
+    {
+      "code": "CQL",
+      "name": "Chirakkal",
+      "aliases": []
+    },
+    {
+      "code": "CRY",
+      "name": "Chirayinkil",
+      "aliases": []
+    },
+    {
+      "code": "CS",
+      "name": "Kannur South",
+      "aliases": []
+    },
+    {
+      "code": "CTPE",
+      "name": "Chandanattop Halt",
+      "aliases": []
+    },
+    {
+      "code": "CWR",
+      "name": "Chovvara",
+      "aliases": []
+    },
+    {
+      "code": "CYN",
+      "name": "Cheriyanad",
+      "aliases": []
+    },
+    {
+      "code": "DAVM",
+      "name": "Dhanuvachapuram",
+      "aliases": []
+    },
+    {
+      "code": "DINR",
+      "name": "Divine Nagar",
+      "aliases": []
+    },
+    {
+      "code": "DMD",
+      "name": "Dharmadam",
+      "aliases": []
+    },
+    {
+      "code": "EKN",
+      "name": "Ezhukone",
+      "aliases": []
+    },
+    {
+      "code": "ELM",
+      "name": "Elimala",
+      "aliases": []
+    },
+    {
+      "code": "ERN",
+      "name": "Ernakulam Town",
+      "aliases": [
+        "Ernakulam North",
+        "Kochi North"
+      ]
+    },
+    {
+      "code": "ERS",
+      "name": "Ernakulam Junction",
+      "aliases": [
+        "Ernakulam Jn",
+        "Ernakulam South",
+        "Kochi South"
+      ]
+    },
+    {
+      "code": "ERSC",
+      "name": "Ernakulam Jn. C",
+      "aliases": []
+    },
+    {
+      "code": "ERSD",
+      "name": "Ernakulam D Cabin",
+      "aliases": []
+    },
+    {
+      "code": "ETK",
+      "name": "Etakkot",
+      "aliases": []
+    },
+    {
+      "code": "ETM",
+      "name": "Ettumanur",
+      "aliases": []
+    },
+    {
+      "code": "ETR",
+      "name": "Elattur",
+      "aliases": []
+    },
+    {
+      "code": "EVA",
+      "name": "Edavai",
+      "aliases": []
+    },
+    {
+      "code": "EZP",
+      "name": "Ezhuppunna",
+      "aliases": []
+    },
+    {
+      "code": "FK",
+      "name": "Feroke",
+      "aliases": [
+        "Ferok"
+      ]
+    },
+    {
+      "code": "GUV",
+      "name": "Guruvayur",
+      "aliases": [
+        "Guruvayoor"
+      ]
+    },
+    {
+      "code": "HAD",
+      "name": "Haripad",
+      "aliases": [
+        "Harippad"
+      ]
+    },
+    {
+      "code": "IGL",
+      "name": "Iringal",
+      "aliases": []
+    },
+    {
+      "code": "IJK",
+      "name": "Irinjalakuda",
+      "aliases": [
+        "Irinjalakkuda"
+      ]
+    },
+    {
+      "code": "IPL",
+      "name": "Edappally",
+      "aliases": []
+    },
+    {
+      "code": "IRP",
+      "name": "Iravipuram",
+      "aliases": []
+    },
+    {
+      "code": "JGE",
+      "name": "Jagannath Temple Gate",
+      "aliases": []
+    },
+    {
+      "code": "KALD",
+      "name": "Kalanad",
+      "aliases": []
+    },
+    {
+      "code": "KAVR",
+      "name": "Kalavur Halt",
+      "aliases": []
+    },
+    {
+      "code": "KCVL",
+      "name": "Kochuveli",
+      "aliases": []
+    },
+    {
+      "code": "KDTY",
+      "name": "Kaduturutti Halt",
+      "aliases": []
+    },
+    {
+      "code": "KFE",
+      "name": "Kurikad",
+      "aliases": []
+    },
+    {
+      "code": "KFI",
+      "name": "Kappil",
+      "aliases": []
+    },
+    {
+      "code": "KFQ",
+      "name": "Kumaranallur",
+      "aliases": []
+    },
+    {
+      "code": "KFV",
+      "name": "Kundara East",
+      "aliases": []
+    },
+    {
+      "code": "KGQ",
+      "name": "Kasaragod",
+      "aliases": [
+        "Kasaragod Railway Station",
+        "Kasargod",
+        "Kasargode"
+      ]
+    },
+    {
+      "code": "KIF",
+      "name": "Kuri",
+      "aliases": []
+    },
+    {
+      "code": "KJKD",
+      "name": "Kanjikode",
+      "aliases": []
+    },
+    {
+      "code": "KKZ",
+      "name": "Kottarakkara",
+      "aliases": [
+        "Kottarakara"
+      ]
+    },
+    {
+      "code": "KLAD",
+      "name": "Kalanad Halt",
+      "aliases": []
+    },
+    {
+      "code": "KLMR",
+      "name": "Kalamassery",
+      "aliases": []
+    },
+    {
+      "code": "KLQ",
+      "name": "Kilikollur",
+      "aliases": []
+    },
+    {
+      "code": "KMQ",
+      "name": "Kumbla",
+      "aliases": []
+    },
+    {
+      "code": "KN",
+      "name": "Kadalundi",
+      "aliases": []
+    },
+    {
+      "code": "KODN",
+      "name": "Kodumunda",
+      "aliases": []
+    },
+    {
+      "code": "KPQ",
+      "name": "Kannapuram",
+      "aliases": []
+    },
+    {
+      "code": "KPTM",
+      "name": "Kanjiramittam",
+      "aliases": []
+    },
+    {
+      "code": "KPY",
+      "name": "Karunagappally",
+      "aliases": [
+        "Karunagapally"
+      ]
+    },
+    {
+      "code": "KQK",
+      "name": "Kotikulam",
+      "aliases": []
+    },
+    {
+      "code": "KRAN",
+      "name": "Koratti Angadi",
+      "aliases": []
+    },
+    {
+      "code": "KRKD",
+      "name": "Karakkad",
+      "aliases": []
+    },
+    {
+      "code": "KRPP",
+      "name": "Kuruppanthara",
+      "aliases": []
+    },
+    {
+      "code": "KTKU",
+      "name": "Kottekad",
+      "aliases": []
+    },
+    {
+      "code": "KTU",
+      "name": "Kuttippuram",
+      "aliases": [
+        "Kuttipuram"
+      ]
+    },
+    {
+      "code": "KTYM",
+      "name": "Kottayam",
+      "aliases": [
+        "Kottayam Railway Station"
+      ]
+    },
+    {
+      "code": "KUC",
+      "name": "Karukkutty",
+      "aliases": []
+    },
+    {
+      "code": "KUL",
+      "name": "Kallayi",
+      "aliases": []
+    },
+    {
+      "code": "KUMM",
+      "name": "Kumbalam",
+      "aliases": []
+    },
+    {
+      "code": "KUV",
+      "name": "Kundara",
+      "aliases": []
+    },
+    {
+      "code": "KVTA",
+      "name": "Karuvatta Halt",
+      "aliases": []
+    },
+    {
+      "code": "KVU",
+      "name": "Kadakavur",
+      "aliases": []
+    },
+    {
+      "code": "KXP",
+      "name": "Kaniyapuram",
+      "aliases": []
+    },
+    {
+      "code": "KYJ",
+      "name": "Kayamkulam Junction",
+      "aliases": [
+        "Kayamkulam",
+        "Kayankulam",
+        "Kayankulam Junction"
+      ]
+    },
+    {
+      "code": "KZC",
+      "name": "Kulukkalur",
+      "aliases": []
+    },
+    {
+      "code": "KZE",
+      "name": "Kanhangad",
+      "aliases": [
+        "Kanhangad Railway Station",
+        "Kanjangad"
+      ]
+    },
+    {
+      "code": "KZK",
+      "name": "Kazhakuttam",
+      "aliases": []
+    },
+    {
+      "code": "LDY",
+      "name": "Lakkiti",
+      "aliases": []
+    },
+    {
+      "code": "MAKM",
+      "name": "Mararikulam",
+      "aliases": []
+    },
+    {
+      "code": "MGK",
+      "name": "Mulangunnathukavu",
+      "aliases": []
+    },
+    {
+      "code": "MJS",
+      "name": "Manjeshwar",
+      "aliases": []
+    },
+    {
+      "code": "MLTR",
+      "name": "Melattur",
+      "aliases": []
+    },
+    {
+      "code": "MMDA",
+      "name": "Muthalamada",
+      "aliases": []
+    },
+    {
+      "code": "MNTT",
+      "name": "Mulanturutti",
+      "aliases": []
+    },
+    {
+      "code": "MNUR",
+      "name": "Mannanur",
+      "aliases": []
+    },
+    {
+      "code": "MNY",
+      "name": "Mankarai",
+      "aliases": []
+    },
+    {
+      "code": "MQO",
+      "name": "Munroturuttu",
+      "aliases": []
+    },
+    {
+      "code": "MQU",
+      "name": "Murukkampuzha",
+      "aliases": []
+    },
+    {
+      "code": "MUC",
+      "name": "Mullurkara",
+      "aliases": []
+    },
+    {
+      "code": "MUKE",
+      "name": "Mukkali",
+      "aliases": []
+    },
+    {
+      "code": "MVLK",
+      "name": "Mavelikara",
+      "aliases": [
+        "Mavelikkara"
+      ]
+    },
+    {
+      "code": "MYY",
+      "name": "Mayyanad",
+      "aliases": []
+    },
+    {
+      "code": "NAU",
+      "name": "Nadapuram Road",
+      "aliases": []
+    },
+    {
+      "code": "NEM",
+      "name": "Nemem",
+      "aliases": []
+    },
+    {
+      "code": "NIL",
+      "name": "Nilambur Road",
+      "aliases": []
+    },
+    {
+      "code": "NLE",
+      "name": "Nileshwar",
+      "aliases": [
+        "Nileswaram"
+      ]
+    },
+    {
+      "code": "NYI",
+      "name": "Nellayi",
+      "aliases": []
+    },
+    {
+      "code": "NYY",
+      "name": "Neyyattinkara",
+      "aliases": [
+        "Neyyatinkara"
+      ]
+    },
+    {
+      "code": "OCR",
+      "name": "Ochira",
+      "aliases": []
+    },
+    {
+      "code": "OLR",
+      "name": "Thrissur Ollur Halt",
+      "aliases": []
+    },
+    {
+      "code": "OTP",
+      "name": "Ottappalam",
+      "aliases": [
+        "Ottapalam"
+      ]
+    },
+    {
+      "code": "PASA",
+      "name": "Parassala",
+      "aliases": [
+        "Parasala",
+        "Parashshala"
+      ]
+    },
+    {
+      "code": "PAY",
+      "name": "Payyanur",
+      "aliases": []
+    },
+    {
+      "code": "PAZ",
+      "name": "Payangadi",
+      "aliases": []
+    },
+    {
+      "code": "PDGM",
+      "name": "Pudunagaram",
+      "aliases": []
+    },
+    {
+      "code": "PEU",
+      "name": "Perssannur",
+      "aliases": []
+    },
+    {
+      "code": "PGI",
+      "name": "Parappanangadi",
+      "aliases": [
+        "Parpanangadi"
+      ]
+    },
+    {
+      "code": "PGT",
+      "name": "Palakkad Junction",
+      "aliases": [
+        "Palghat Junction"
+      ]
+    },
+    {
+      "code": "PGTN",
+      "name": "Palakkad Town",
+      "aliases": [
+        "Palghat Town"
+      ]
+    },
+    {
+      "code": "PGZ",
+      "name": "Perunguzhi",
+      "aliases": []
+    },
+    {
+      "code": "PKP",
+      "name": "Pallikkara",
+      "aliases": []
+    },
+    {
+      "code": "PKQ",
+      "name": "Pattikkad",
+      "aliases": []
+    },
+    {
+      "code": "PLL",
+      "name": "Parli",
+      "aliases": []
+    },
+    {
+      "code": "PLPM",
+      "name": "Palappuram",
+      "aliases": []
+    },
+    {
+      "code": "PNPR",
+      "name": "Punnapra",
+      "aliases": [
+        "Punnapura"
+      ]
+    },
+    {
+      "code": "PNQ",
+      "name": "Punkunnam",
+      "aliases": []
+    },
+    {
+      "code": "PPNS",
+      "name": "Pappinissery",
+      "aliases": []
+    },
+    {
+      "code": "PRND",
+      "name": "Perinad",
+      "aliases": []
+    },
+    {
+      "code": "PTB",
+      "name": "Pattambi",
+      "aliases": []
+    },
+    {
+      "code": "PUK",
+      "name": "Pudukad",
+      "aliases": []
+    },
+    {
+      "code": "PUM",
+      "name": "Pallippuram",
+      "aliases": []
+    },
+    {
+      "code": "PUPR",
+      "name": "Punnapra",
+      "aliases": [
+        "Punnapura"
+      ]
+    },
+    {
+      "code": "PVRD",
+      "name": "Piravam Road",
+      "aliases": []
+    },
+    {
+      "code": "PVU",
+      "name": "Paravur",
+      "aliases": []
+    },
+    {
+      "code": "PYOL",
+      "name": "Payyoli",
+      "aliases": []
+    },
+    {
+      "code": "QLD",
+      "name": "Koyilandy",
+      "aliases": [
+        "Koyilandi",
+        "Quilandi"
+      ]
+    },
+    {
+      "code": "QLN",
+      "name": "Kollam Junction",
+      "aliases": [
+        "Kollam",
+        "Quilon"
+      ]
+    },
+    {
+      "code": "SRR",
+      "name": "Shoranur Junction",
+      "aliases": [
+        "Shoranur",
+        "Shornur"
+      ]
+    },
+    {
+      "code": "SRRB",
+      "name": "Shoranur B Cabin",
+      "aliases": []
+    },
+    {
+      "code": "SRTL",
+      "name": "Cherthala",
+      "aliases": [
+        "Shertalai",
+        "Shertallai"
+      ]
+    },
+    {
+      "code": "STKT",
+      "name": "Sasthankotta",
+      "aliases": []
+    },
+    {
+      "code": "TA",
+      "name": "Tanur",
+      "aliases": [
+        "Tanoor"
+      ]
+    },
+    {
+      "code": "TCR",
+      "name": "Thrissur",
+      "aliases": [
+        "Thrishur",
+        "Thrissur Junction",
+        "Thrissur Railway Station",
+        "Thrisur",
+        "Trichoor",
+        "Trichur",
+        "Trisshur",
+        "Trissur"
+      ]
+    },
+    {
+      "code": "THZI",
+      "name": "Takazhi",
+      "aliases": []
+    },
+    {
+      "code": "TIR",
+      "name": "Tirur",
+      "aliases": [
+        "Tirur Railway Station"
+      ]
+    },
+    {
+      "code": "TKQ",
+      "name": "Trikarpur",
+      "aliases": []
+    },
+    {
+      "code": "TKT",
+      "name": "Tikkotti",
+      "aliases": []
+    },
+    {
+      "code": "TLY",
+      "name": "Thalassery",
+      "aliases": [
+        "Tellicherry",
+        "Thalassery Railway Station"
+      ]
+    },
+    {
+      "code": "TMPY",
+      "name": "Tumboli",
+      "aliases": []
+    },
+    {
+      "code": "TNU",
+      "name": "Tirunettur",
+      "aliases": []
+    },
+    {
+      "code": "TRTR",
+      "name": "Triupunittura",
+      "aliases": []
+    },
+    {
+      "code": "TRVL",
+      "name": "Tiruvalla",
+      "aliases": [
+        "Thiruvalla"
+      ]
+    },
+    {
+      "code": "TRVZ",
+      "name": "Tiruvizha",
+      "aliases": []
+    },
+    {
+      "code": "TUA",
+      "name": "Tirunavaya",
+      "aliases": []
+    },
+    {
+      "code": "TUV",
+      "name": "Tuvvur",
+      "aliases": []
+    },
+    {
+      "code": "TUVR",
+      "name": "Turavur",
+      "aliases": []
+    },
+    {
+      "code": "TVC",
+      "name": "Thiruvananthapuram Central",
+      "aliases": [
+        "Thiruvananthapura",
+        "Thiruvananthapuram",
+        "Thiruvananthapuram Central Railway Station",
+        "Trivandrum",
+        "Trivandrum Central",
+        "Trivandrum Railway Station",
+        "Tvm"
+      ]
+    },
+    {
+      "code": "TVP",
+      "name": "Thiruvananthapuram Pettah",
+      "aliases": [
+        "Thiruvananthapuram Pettai",
+        "Trivandrum Pettah",
+        "Trivandrum Pettai"
+      ]
+    },
+    {
+      "code": "TZH",
+      "name": "Takazhi",
+      "aliases": []
+    },
+    {
+      "code": "UAA",
+      "name": "Uppala",
+      "aliases": [
+        "Upala"
+      ]
+    },
+    {
+      "code": "VAK",
+      "name": "Varkala",
+      "aliases": [
+        "Varkala Railway Station",
+        "Varkala Sivagiri"
+      ]
+    },
+    {
+      "code": "VAPM",
+      "name": "Valapattanam",
+      "aliases": []
+    },
+    {
+      "code": "VARD",
+      "name": "Vaikam Road",
+      "aliases": []
+    },
+    {
+      "code": "VAY",
+      "name": "Vayalar",
+      "aliases": []
+    },
+    {
+      "code": "VDK",
+      "name": "Vadakannikapurm",
+      "aliases": []
+    },
+    {
+      "code": "VDKS",
+      "name": "Vadanam Kurussi Halt",
+      "aliases": []
+    },
+    {
+      "code": "VEK",
+      "name": "Vellarakkad",
+      "aliases": []
+    },
+    {
+      "code": "VELI",
+      "name": "Veli",
+      "aliases": []
+    },
+    {
+      "code": "VLI",
+      "name": "Vallikkunnu",
+      "aliases": []
+    },
+    {
+      "code": "VLL",
+      "name": "Vellayil",
+      "aliases": []
+    },
+    {
+      "code": "VNB",
+      "name": "Vaniyambalam",
+      "aliases": []
+    },
+    {
+      "code": "VPZ",
+      "name": "Vailapuzha",
+      "aliases": []
+    },
+    {
+      "code": "VTK",
+      "name": "Vallathol Nagar",
+      "aliases": []
+    },
+    {
+      "code": "WH",
+      "name": "West Hill",
+      "aliases": []
+    },
+    {
+      "code": "WKI",
+      "name": "Wadakkanchery",
+      "aliases": [
+        "Vadakkanchery",
+        "Wadakancheri"
+      ]
+    }
+  ],
+  "ambiguous": {
+    "Kochi": [
+      "ERS",
+      "ERN"
+    ],
+    "Cochin": [
+      "ERS",
+      "ERN"
+    ],
+    "Ernakulam": [
+      "ERS",
+      "ERN"
+    ],
+    "Palakkad": [
+      "PGT",
+      "PGTN"
+    ],
+    "Palghat": [
+      "PGT",
+      "PGTN"
+    ]
+  }
+}
