@@ -298,3 +298,9 @@ This file tracks changes made on each commit/push/PR for this repository.
 - Moved the plan import text controller into a stateful dialog so it is disposed when the dialog is actually removed, rather than immediately when it starts closing. This addresses a potential lifecycle error when cancelling or opening the review dialog.
 - Made the import content scrollable and display parsing errors within the dialog; added widget tests for cancel, review, and correcting invalid input.
 - The reported Flutter `_dependents.isEmpty` assertion has not been reproduced here; a full exception trace and device confirmation are still needed if it persists. Flutter/Dart are unavailable in this sandbox, so the new tests and analyzer were not run here.
+
+### Harden the add/edit visit dialog lifecycle
+
+- Moved the doctor-name controller into the add/edit visit dialog so it remains alive until the dialog route is removed. The date picker now checks that its dialog is still mounted before updating state, and the form can scroll when space is limited.
+- Added widget tests for adding Dr. Anand, preserving the 13 December 2026 visit date, picking a date, and cancelling. Existing visit reconciliation and persistence logic are unchanged.
+- The reported Flutter `_dependents.isEmpty` assertion has not been reproduced in the sandbox; this change addresses a potential lifecycle issue, not a confirmed root cause. Flutter/Dart and a device are unavailable here, so the tests and analyzer still need to be run locally.

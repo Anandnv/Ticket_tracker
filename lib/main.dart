@@ -10,6 +10,7 @@ import 'route_planner.dart';
 import 'storage.dart';
 import 'supabase_config.dart';
 import 'supabase_sync.dart';
+import 'visit_editor_dialog.dart';
 
 export 'models.dart';
 export 'plan_parser.dart';
@@ -799,89 +800,11 @@ class _TravelHomeState extends State<TravelHome> {
   }
 
   Future<void> _editVisit({int? index, CampVisit? initial}) async {
-    final doctorController = TextEditingController(text: initial?.doctor ?? '');
-    var selectedDate = initial?.date ?? dateOnly(DateTime.now());
-    var selectedCity = initial?.city ?? CampCity.thrissur;
-
     final result = await showDialog<CampVisit>(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, refreshDialog) => AlertDialog(
-          title: Text(initial == null ? 'Add a camp visit' : 'Edit camp visit'),
-          content: SizedBox(
-            width: 420,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: doctorController,
-                  textCapitalization: TextCapitalization.words,
-                  decoration: const InputDecoration(
-                    labelText: 'Doctor name',
-                    prefixText: 'Dr. ',
-                  ),
-                ),
-                const SizedBox(height: 14),
-                InputDecorator(
-                  decoration: const InputDecoration(labelText: 'Camp location'),
-                  child: DropdownButtonHideUnderline(
-                    child: DropdownButton<CampCity>(
-                      value: selectedCity,
-                      isExpanded: true,
-                      isDense: true,
-                      items: CampCity.values
-                          .map((city) => DropdownMenuItem(
-                                value: city,
-                                child: Text('${city.label} (${city.station})'),
-                              ))
-                          .toList(),
-                      onChanged: (city) {
-                        if (city != null) refreshDialog(() => selectedCity = city);
-                      },
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                OutlinedButton.icon(
-                  onPressed: () async {
-                    final date = await showDatePicker(
-                      context: dialogContext,
-                      initialDate: selectedDate,
-                      firstDate: DateTime(2024),
-                      lastDate: DateTime(2035),
-                    );
-                    if (date != null) {
-                      refreshDialog(() => selectedDate = dateOnly(date));
-                    }
-                  },
-                  icon: const Icon(Icons.calendar_month_outlined),
-                  label: Text(DateFormat('EEE, d MMM yyyy').format(selectedDate)),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () {
-                final doctor = normalizeDoctorName(doctorController.text);
-                if (doctor.isEmpty) return;
-                Navigator.pop(
-                  dialogContext,
-                  CampVisit(doctor: doctor, date: dateOnly(selectedDate), city: selectedCity),
-                );
-              },
-              child: const Text('Save visit'),
-            ),
-          ],
-        ),
-      ),
+      builder: (_) => VisitEditorDialog(initial: initial),
     );
 
-    doctorController.dispose();
     if (result == null || !mounted) return;
 
     setState(() {
