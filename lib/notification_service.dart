@@ -6,9 +6,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest_all.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
 
-// Android's FLAG_INSISTENT asks the system to repeat the alarm sound until
-// the notification is dismissed. Device/notification settings can override it.
-const _alarmChannelId = 'ringing_ticket_alarms_v1';
+// The Android fork plays the alarm independently in a foreground service.
+// A new silent channel prevents the old notification sound playing over it.
+const _alarmChannelId = 'ringing_ticket_alarms_v2';
 const _snoozeAction = 'snooze_10_minutes';
 const _stopAction = 'stop_alarm';
 const _snoozeOffset = 100000;
@@ -24,8 +24,7 @@ NotificationDetails ringingReminderDetails() => NotificationDetails(
         icon: '@mipmap/ic_launcher',
         category: AndroidNotificationCategory.alarm,
         audioAttributesUsage: AudioAttributesUsage.alarm,
-        sound: const UriAndroidNotificationSound('content://settings/system/alarm_alert'),
-        additionalFlags: Int32List.fromList([4]), // Notification.FLAG_INSISTENT
+        playSound: false,
         actions: const [
           AndroidNotificationAction(_stopAction, 'Stop'),
           AndroidNotificationAction(_snoozeAction, 'Snooze 10 min'),
