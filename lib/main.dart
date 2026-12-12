@@ -1230,7 +1230,7 @@ class _TravelHomeState extends State<TravelHome> {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'Reminders use the phone’s alarm sound with Stop and 10-minute Snooze in the notification. Check alarm volume, notification and exact-alarm permissions. Sound and timing depend on phone settings.',
+                    'The alarm plays for up to one minute. Use Stop or 10-minute Snooze on the reminder notification. Check alarm volume and permissions; Android settings can affect delivery.',
                     style: TextStyle(fontSize: 11, color: Colors.blueGrey.shade600),
                   ),
                 ],

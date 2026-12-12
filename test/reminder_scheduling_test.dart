@@ -5,12 +5,11 @@ import 'package:karunya_camp_travel/notification_service.dart';
 void main() {
   test('ringing reminders use the alarm channel and offer stop and snooze', () {
     final details = ringingReminderDetails().android!;
-    expect(details.channelId, 'ringing_ticket_alarms_v1');
+    expect(details.channelId, 'ringing_ticket_alarms_v2');
     expect(details.category, AndroidNotificationCategory.alarm);
     expect(details.audioAttributesUsage, AudioAttributesUsage.alarm);
-    expect(details.sound, isA<UriAndroidNotificationSound>());
-    expect(details.sound!.sound, 'content://settings/system/alarm_alert');
-    expect(details.additionalFlags, contains(4));
+    expect(details.playSound, isFalse);
+    expect(details.additionalFlags, isNull);
     expect(details.actions!.map((action) => action.title), ['Stop', 'Snooze 10 min']);
   });
 
