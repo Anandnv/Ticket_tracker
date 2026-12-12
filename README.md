@@ -46,10 +46,10 @@ Core workflow, Supabase sync, local reminders, and per-ticket reminders are impl
 
 ### Reminders & notifications
 - Requests notification permission on first app launch (Android).
-- Daily pending-ticket reminder notification (configurable time; enable/disable; test notification).
-- Per-ticket local reminder notifications (stored on-device, rescheduled on startup, cancelled when booked/removed).
-- Android notification receivers configured for scheduled notifications / reboot reschedule.
-- On Android, reminders prefer alarm-clock scheduling when exact-alarm access is allowed. The phone may show them as its next alarm or display an alarm icon. If that mode fails, scheduling falls back to exact-while-idle and then inexact; device policies may still delay delivery.
+- Daily pending-ticket reminders (configurable time; enable/disable; test alarm) and per-ticket reminders (stored on-device, rescheduled on startup, cancelled when booked/removed).
+- On Android, both use an alarm-category notification with the system alarm tone and a request to repeat until dismissed. Stop and 10-minute Snooze are notification actions; expand the notification if the buttons are not visible. This is not a separate full-screen clock app, and Android or phone settings can override sound, repetition and display.
+- Android notification receivers support scheduled reminders and reboot rescheduling. The app prefers alarm-clock scheduling with exact-alarm access; if that fails it falls back to exact-while-idle and then inexact. Snooze may be delayed without exact-alarm access. If snooze scheduling fails, the app attempts to show a warning notification.
+- Open the app after updating so existing schedules are refreshed. Allow notifications and Alarms & reminders access, check the alarm volume and the **Ringing travel reminders** notification channel, then test both reminder types and snooze with the screen locked and the app closed. Silent/Do Not Disturb, battery controls and manufacturer policies may affect behavior; do not rely on delivery until tested on the device.
 
 ### Cloud sync (Supabase)
 - Email/password sign-in (Supabase Auth).

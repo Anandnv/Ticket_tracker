@@ -204,6 +204,7 @@ class _TravelHomeState extends State<TravelHome> {
         });
         await _storage.save(_state);
         await _refreshReminderSchedule();
+        await _refreshTicketReminders();
       } finally {
         _applyingRemote = false;
       }
@@ -291,6 +292,7 @@ class _TravelHomeState extends State<TravelHome> {
       });
       await _storage.save(_state);
       await _refreshReminderSchedule();
+      await _refreshTicketReminders();
     } finally {
       _applyingRemote = false;
     }
@@ -592,6 +594,7 @@ class _TravelHomeState extends State<TravelHome> {
     final next = _reminderSettings.copyWith(hour: picked.hour, minute: picked.minute);
     setState(() => _reminderSettings = next);
     await NotificationService.instance.saveSettings(next);
+    await NotificationService.instance.cancelDailyReminder();
     await _refreshReminderSchedule();
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -612,7 +615,7 @@ class _TravelHomeState extends State<TravelHome> {
     await NotificationService.instance.showNow(pendingCount: _pendingCount);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Test notification sent.')),
+      const SnackBar(content: Text('Test alarm sent. Use Stop or Snooze in the notification.')),
     );
   }
 
@@ -760,6 +763,7 @@ class _TravelHomeState extends State<TravelHome> {
     final next = Map<String, TicketReminder>.from(_ticketReminders)..[leg.id] = reminder;
     setState(() => _ticketReminders = next);
     await NotificationService.instance.saveTicketReminders(_ticketReminders);
+    await NotificationService.instance.cancelTicketReminder(leg.id);
     await NotificationService.instance.scheduleTicketReminder(
       legId: leg.id,
       doctorName: doctorDisplay(leg.doctor),
@@ -1181,7 +1185,7 @@ class _TravelHomeState extends State<TravelHome> {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    'Get a daily notification with the number of pending train tickets. You can also send a test notification now.',
+                    'Get a daily alarm-style reminder with the number of pending train tickets. You can also test the alarm now.',
                     style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade700),
                   ),
                   const SizedBox(height: 14),
@@ -1218,14 +1222,14 @@ class _TravelHomeState extends State<TravelHome> {
                             setSheetState(() {});
                           },
                           icon: const Icon(Icons.notifications_active_outlined),
-                          label: const Text('Send test notification'),
+                          label: const Text('Test alarm'),
                         ),
                       ),
                     ],
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'Android may ask for notification permission. If reminders do not appear, allow notifications for this app in system settings.',
+                    'Reminders use the phone’s alarm sound with Stop and 10-minute Snooze in the notification. Check alarm volume, notification and exact-alarm permissions. Sound and timing depend on phone settings.',
                     style: TextStyle(fontSize: 11, color: Colors.blueGrey.shade600),
                   ),
                 ],
@@ -1793,7 +1797,7 @@ class _TravelHomeState extends State<TravelHome> {
                 OutlinedButton.icon(
                   onPressed: _sendTestNotification,
                   icon: const Icon(Icons.notification_add_outlined),
-                  label: const Text('Test notification'),
+                  label: const Text('Test alarm'),
                 ),
               ],
             ),
