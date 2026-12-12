@@ -311,3 +311,8 @@ This file tracks changes made on each commit/push/PR for this repository.
 - Stored the new fields in local schema v3, JSON backups and the shared workspace payload. Older backups and existing automatic ticket IDs continue to be read. Added input validation, clearer route display, and tests for routing, IDs, storage, sync encoding and the editor.
 - Important: older app versions do not understand custom routes and can overwrite shared state. Update every synced device and export a backup before using this feature.
 - Validation: Dart syntax parsed with tree-sitter and `git diff --check` passed. Flutter/Dart SDK and real devices were unavailable in the sandbox; analyzer, unit/widget tests, backup, and multi-device sync require local verification.
+
+### Handle Material import notices in newer Flutter SDKs
+
+- Applied the same targeted `deprecated_member_use` suppression already used in `main.dart` to the two dialog files and their widget tests. This retains compatibility with the existing Flutter SDK and dependencies; it does not migrate the app to `material_ui`.
+- Validation: `git diff --check` passed. Flutter is not installed in this sandbox, so `flutter analyze` and tests must be run locally.

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 import 'package:flutter_test/flutter_test.dart';
 import 'package:karunya_camp_travel/models.dart';
 import 'package:karunya_camp_travel/visit_editor_dialog.dart';
