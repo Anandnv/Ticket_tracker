@@ -6,6 +6,25 @@ import 'models.dart';
 import 'storage.dart';
 import 'supabase_config.dart';
 
+/// Encodes visits without dropping optional manual-route fields.
+List<Map<String, dynamic>> encodeWorkspaceVisits(List<CampVisit> visits) => visits
+    .map((visit) => {...visit.toJson(), 'date': dateKey(visit.date)})
+    .toList();
+
+/// Reject invalid shared data rather than silently deleting visits on next sync.
+List<CampVisit> decodeWorkspaceVisits(Object? raw) {
+  if (raw == null) return <CampVisit>[];
+  if (raw is! List) throw const FormatException('Shared visits must be a list.');
+  final visits = <CampVisit>[];
+  for (final item in raw) {
+    if (item is! Map) throw const FormatException('Invalid shared visit.');
+    final visit = CampVisit.fromJson(Map<String, dynamic>.from(item));
+    if (visit.doctor.isEmpty) throw const FormatException('Shared visit has no doctor.');
+    visits.add(visit);
+  }
+  return visits;
+}
+
 class SyncResult {
   const SyncResult({required this.ok, this.message, this.state});
 
@@ -106,13 +125,7 @@ class SupabaseSyncService {
       final userId = currentUser?.id;
       await _client.from('workspace_state').upsert({
         'id': 'default',
-        'visits': state.visits
-            .map((v) => {
-                  'doctor': v.doctor,
-                  'date': dateKey(v.date),
-                  'city': v.city.name,
-                })
-            .toList(),
+        'visits': encodeWorkspaceVisits(state.visits),
         'booked': state.booked,
         'date_overrides': state.dateOverrides,
         'updated_by': userId,
@@ -161,29 +174,11 @@ class SupabaseSyncService {
   }
 
   AppState _stateFromRow(Map<String, dynamic> row) {
-    final visitsRaw = row['visits'];
-    final visits = <CampVisit>[];
-    if (visitsRaw is List) {
-      for (final item in visitsRaw) {
-        if (item is Map) {
-          try {
-            final map = Map<String, dynamic>.from(item);
-            final doctor = normalizeDoctorName((map['doctor'] ?? '').toString());
-            final date = DateTime.tryParse((map['date'] ?? '').toString());
-            final cityName = (map['city'] ?? '').toString();
-            final city = CampCity.values.where((c) => c.name == cityName).firstOrNull;
-            if (doctor.isEmpty || date == null || city == null) continue;
-            visits.add(CampVisit(doctor: doctor, date: dateOnly(date), city: city));
-          } catch (_) {
-            // Skip malformed visit rows.
-          }
-        }
-      }
-    }
+    final visits = decodeWorkspaceVisits(row['visits']);
     visits.sort((a, b) {
       final byDate = a.date.compareTo(b.date);
       if (byDate != 0) return byDate;
-      final byCity = a.city.label.compareTo(b.city.label);
+      final byCity = a.placeLabel.compareTo(b.placeLabel);
       if (byCity != 0) return byCity;
       return a.doctor.compareTo(b.doctor);
     });

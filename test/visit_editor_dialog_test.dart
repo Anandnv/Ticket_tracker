@@ -28,13 +28,60 @@ void main() {
     await tester.pumpWidget(testApp(onResult: (visit) => result = visit));
     await tester.tap(find.text('Open visit editor'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), 'Dr. Anand');
+    await tester.enterText(find.byType(TextField).at(0), 'Dr. Anand');
+    await tester.enterText(find.byType(TextField).at(2), 'Kozhikode');
     await tester.tap(find.text('Save visit'));
     await tester.pump();
     await tester.pumpAndSettle();
 
     expect(result?.doctor, 'Anand');
-    expect(result?.city, CampCity.thrissur);
+    expect(result?.city, CampCity.custom);
+    expect(result?.travelFrom, 'TIR');
+    expect(result?.placeLabel, 'Kozhikode');
+    expect(result?.includeReturn, isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('adds a return and rejects identical From and To', (tester) async {
+    CampVisit? result;
+    await tester.pumpWidget(testApp(onResult: (visit) => result = visit));
+    await tester.tap(find.text('Open visit editor'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).at(0), 'Anand');
+    await tester.enterText(find.byType(TextField).at(1), 'TIR');
+    await tester.enterText(find.byType(TextField).at(2), 'TIR');
+    await tester.tap(find.text('Save visit'));
+    await tester.pumpAndSettle();
+    expect(find.text('From and To locations must be different.'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).at(2), 'CLT');
+    await tester.ensureVisible(find.byType(CheckboxListTile));
+    await tester.tap(find.byType(CheckboxListTile));
+    await tester.tap(find.text('Save visit'));
+    await tester.pumpAndSettle();
+    expect(result?.travelFrom, 'TIR');
+    expect(result?.placeLabel, 'CLT');
+    expect(result?.includeReturn, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('editing a manual visit preserves its route and return choice',
+      (tester) async {
+    CampVisit? result;
+    await tester.pumpWidget(testApp(
+      initial: CampVisit(
+        doctor: 'Anand', date: DateTime(2026, 12, 13), city: CampCity.custom,
+        travelFrom: 'TIR', customPlace: 'Kozhikode', includeReturn: true,
+      ),
+      onResult: (visit) => result = visit,
+    ));
+    await tester.tap(find.text('Open visit editor'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save visit'));
+    await tester.pumpAndSettle();
+    expect(result?.travelFrom, 'TIR');
+    expect(result?.placeLabel, 'Kozhikode');
+    expect(result?.includeReturn, isTrue);
+    expect(result?.date, DateTime(2026, 12, 13));
     expect(tester.takeException(), isNull);
   });
 

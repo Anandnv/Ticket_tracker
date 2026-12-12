@@ -304,3 +304,10 @@ This file tracks changes made on each commit/push/PR for this repository.
 - Moved the doctor-name controller into the add/edit visit dialog so it remains alive until the dialog route is removed. The date picker now checks that its dialog is still mounted before updating state, and the form can scroll when space is limited.
 - Added widget tests for adding Dr. Anand, preserving the 13 December 2026 visit date, picking a date, and cancelling. Existing visit reconciliation and persistence logic are unchanged.
 - The reported Flutter `_dependents.isEmpty` assertion has not been reproduced in the sandbox; this change addresses a potential lifecycle issue, not a confirmed root cause. Flutter/Dart and a device are unavailable here, so the tests and analyzer still need to be run locally.
+
+### Add manual doctors, visit places and ticket routes
+
+- Added free-text doctor, visit date, From and To / visiting place to manually added visits, with an optional return ticket. Return dates initially match the visit date and remain editable on the ticket. Existing imported/legacy visits retain their automatic route rules; manual routes are independent.
+- Stored the new fields in local schema v3, JSON backups and the shared workspace payload. Older backups and existing automatic ticket IDs continue to be read. Added input validation, clearer route display, and tests for routing, IDs, storage, sync encoding and the editor.
+- Important: older app versions do not understand custom routes and can overwrite shared state. Update every synced device and export a backup before using this feature.
+- Validation: Dart syntax parsed with tree-sitter and `git diff --check` passed. Flutter/Dart SDK and real devices were unavailable in the sandbox; analyzer, unit/widget tests, backup, and multi-device sync require local verification.

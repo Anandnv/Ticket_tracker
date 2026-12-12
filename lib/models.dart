@@ -1,59 +1,109 @@
-enum CampCity { thrissur, trivandrum }
+enum CampCity { thrissur, trivandrum, custom }
 
 extension CampCityLabel on CampCity {
-  String get label => this == CampCity.thrissur ? 'Thrissur' : 'Trivandrum';
-  String get station => this == CampCity.thrissur ? 'TCR' : 'TVC';
+  String get label => switch (this) {
+        CampCity.thrissur => 'Thrissur',
+        CampCity.trivandrum => 'Trivandrum',
+        CampCity.custom => 'Custom',
+      };
+  String get station => switch (this) {
+        CampCity.thrissur => 'TCR',
+        CampCity.trivandrum => 'TVC',
+        CampCity.custom => '',
+      };
 }
 
-/// A single doctor camp visit (one doctor, one city, one calendar day).
+/// A single doctor visit. Custom visits have an explicit, independent route.
 class CampVisit {
   const CampVisit({
     required this.doctor,
     required this.date,
     required this.city,
+    this.customPlace,
+    this.travelFrom,
+    this.includeReturn = false,
   });
 
   final String doctor;
-  final DateTime date; // normalized to local date-only (midnight)
+  final DateTime date;
   final CampCity city;
+  final String? customPlace;
+  final String? travelFrom;
+  final bool includeReturn;
 
+  bool get isManualRoute => city == CampCity.custom;
+  String get placeLabel => isManualRoute ? (customPlace ?? '') : city.label;
+  String get stationLabel => isManualRoute ? placeLabel : city.station;
   String get dateKey => _dateKey(date);
 
   Map<String, dynamic> toJson() => {
         'doctor': doctor,
         'date': date.toIso8601String(),
         'city': city.name,
+        if (isManualRoute) 'customPlace': customPlace,
+        if (isManualRoute) 'travelFrom': travelFrom,
+        if (isManualRoute) 'includeReturn': includeReturn,
       };
 
-  factory CampVisit.fromJson(Map<String, dynamic> json) => CampVisit(
-        doctor: normalizeDoctorName(json['doctor'] as String? ?? ''),
-        date: dateOnly(DateTime.parse(json['date'] as String)),
-        city: CampCity.values.firstWhere(
-          (c) => c.name == json['city'],
-          orElse: () => CampCity.thrissur,
-        ),
-      );
+  factory CampVisit.fromJson(Map<String, dynamic> json) {
+    final cityName = json['city'] as String? ?? '';
+    CampCity? city;
+    for (final candidate in CampCity.values) {
+      if (candidate.name == cityName) {
+        city = candidate;
+        break;
+      }
+    }
+    if (city == null) throw FormatException('Unknown visit location: $cityName');
+    final place = normalizeLocation((json['customPlace'] ?? '').toString());
+    final from = normalizeLocation((json['travelFrom'] ?? '').toString());
+    if (city == CampCity.custom &&
+        (place.isEmpty || from.isEmpty || place.toUpperCase() == from.toUpperCase())) {
+      throw const FormatException('A manual visit needs different From and To locations.');
+    }
+    if (city == CampCity.custom && json['includeReturn'] is! bool) {
+      throw const FormatException('A manual visit needs a valid return-ticket choice.');
+    }
+    return CampVisit(
+      doctor: normalizeDoctorName(json['doctor'] as String? ?? ''),
+      date: dateOnly(DateTime.parse(json['date'] as String)),
+      city: city,
+      customPlace: city == CampCity.custom ? place : null,
+      travelFrom: city == CampCity.custom ? from : null,
+      includeReturn: city == CampCity.custom && json['includeReturn'] == true,
+    );
+  }
 
-  CampVisit copyWith({String? doctor, DateTime? date, CampCity? city}) =>
-      CampVisit(
+  CampVisit copyWith({DateTime? date, String? doctor, CampCity? city}) => CampVisit(
         doctor: doctor ?? this.doctor,
         date: date ?? this.date,
         city: city ?? this.city,
+        customPlace: customPlace,
+        travelFrom: travelFrom,
+        includeReturn: includeReturn,
       );
 
-  @override
-  bool operator ==(Object other) =>
-      other is CampVisit &&
-      other.doctor == doctor &&
-      other.dateKey == dateKey &&
-      other.city == city;
+  /// Identity of a visit excludes the optional return setting so it can be edited.
+  bool sameVisit(CampVisit other) =>
+      doctor == other.doctor && dateKey == other.dateKey && city == other.city &&
+      (!isManualRoute ||
+          (placeLabel.toUpperCase() == other.placeLabel.toUpperCase() &&
+              (travelFrom ?? '').toUpperCase() == (other.travelFrom ?? '').toUpperCase()));
 
   @override
-  int get hashCode => Object.hash(doctor, dateKey, city);
+  bool operator ==(Object other) => other is CampVisit && sameVisit(other);
 
   @override
-  String toString() => 'CampVisit($doctor, $dateKey, ${city.name})';
+  int get hashCode => Object.hash(doctor, dateKey, city,
+      isManualRoute ? placeLabel.toUpperCase() : null,
+      isManualRoute ? (travelFrom ?? '').toUpperCase() : null);
+
+  @override
+  String toString() => 'CampVisit($doctor, $dateKey, $placeLabel)';
 }
+
+/// Normalizes spacing without assuming a particular station or city spelling.
+String normalizeLocation(String value) => value.trim().replaceAll(RegExp(r'\s+'), ' ');
 
 class TicketLeg {
   const TicketLeg({
@@ -65,6 +115,7 @@ class TicketLeg {
     required this.campCity,
     required this.campDate,
     required this.kind,
+    this.customCampPlace,
   });
 
   final String id;
@@ -74,7 +125,9 @@ class TicketLeg {
   final DateTime suggestedDate;
   final CampCity campCity;
   final DateTime campDate;
-  final String kind; // 'To camp' | 'Between camps' | 'Return to Tirur'
+  final String kind;
+  final String? customCampPlace;
+  String get campPlace => customCampPlace ?? campCity.label;
 }
 
 /// Normalizes a doctor name for identity/comparison.

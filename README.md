@@ -6,20 +6,22 @@ It helps staff track doctor camp visits, generate the required Tirur/TCR/TVC tra
 
 ## Status
 
-**Working prototype (user-confirmed).**  
-Core workflow, Supabase sync, local reminders, and per-ticket reminders are implemented. Before production rollout, still complete role-based access hardening, backup/retention policy, audit logging, and release QA/signing.
+**Prototype; device verification is ongoing.**
+
+Core workflow, Supabase sync, local reminders, and per-ticket reminders are implemented. Before production rollout, complete role-based access hardening, backup/retention policy, audit logging, and release QA/signing.
 
 ## Features
 
 ### Tour plan & visits
 - Preloaded December 2026 sample plan for quick review.
 - Import monthly tour plan text (paste text), parse doctor visits, and review parsed visits before applying.
-- Add, edit, and delete visits manually.
+- Add, edit, and delete visits manually. Enter a doctor, visit date, From location and To / visiting place; choose whether to add a return ticket.
+- Manual visits create the entered one-way route plus an optional return. The return date defaults to the visit date and can be changed on the ticket. Manual routes remain separate from automatically generated imported routes.
 - Duplicate-visit detection and parser warnings (unparsed lines / conflicts) during import.
 - Visit list grouped by date and city.
 
 ### Ticket generation (route engine)
-- Generates ticket legs per doctor from camp visits.
+- Generates ticket legs per doctor from camp visits. The rules below apply to imported and legacy automatic visits; manual routes use the locations entered by the user.
 - Stations:
   - **Tirur** = `TIR` (home/origin/return)
   - **Thrissur** = `TCR`
@@ -52,6 +54,7 @@ Core workflow, Supabase sync, local reminders, and per-ticket reminders are impl
 - Shared workspace sync across devices using Supabase `workspace_state` table.
 - Realtime subscription for remote updates.
 - Local cache remains available offline (`shared_preferences`).
+- **Update every synced device before adding custom routes.** Older app versions cannot read them correctly and may overwrite shared data. Export a backup first.
 - Safe sync behavior: local save + cloud push when signed in; remote updates applied locally.
 
 ### Backup / safety
@@ -170,6 +173,7 @@ flutter build apk --release
 - No role-based manager/staff permissions yet (authenticated users share workspace).
 - No audit log (who changed what/when) beyond basic timestamps.
 - No automatic train booking / IRCTC / PNR integration.
+- Manual location names are free text and are not checked against a railway-station database.
 - No patient/medical records stored (by design).
 - Supabase project/config should be reviewed for company ownership and production security policies.
 - Full on-device QA and release signing/distribution setup still required.

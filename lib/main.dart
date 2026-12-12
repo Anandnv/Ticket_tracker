@@ -228,7 +228,7 @@ class _TravelHomeState extends State<TravelHome> {
   int _compareVisits(CampVisit a, CampVisit b) {
     final byDate = a.date.compareTo(b.date);
     if (byDate != 0) return byDate;
-    final byCity = a.city.label.compareTo(b.city.label);
+    final byCity = a.placeLabel.compareTo(b.placeLabel);
     if (byCity != 0) return byCity;
     return a.doctor.compareTo(b.doctor);
   }
@@ -813,10 +813,7 @@ class _TravelHomeState extends State<TravelHome> {
         next.removeAt(index);
       }
       // If an identical visit already exists, replace it with the new one.
-      next.removeWhere((v) =>
-          v.doctor == result.doctor &&
-          v.dateKey == result.dateKey &&
-          v.city == result.city);
+      next.removeWhere((v) => v.sameVisit(result));
       next.add(result);
       _visits = next..sort(_compareVisits);
       _reconcileAfterVisitChange();
@@ -842,7 +839,7 @@ class _TravelHomeState extends State<TravelHome> {
       builder: (context) => AlertDialog(
         title: const Text('Remove visit?'),
         content: Text(
-          'Remove ${doctorDisplay(visit.doctor)} from the ${visit.city.label} camp on ${DateFormat('d MMM yyyy').format(visit.date)}? Tickets will be recalculated and related booking marks may be removed if the ticket no longer exists.',
+          'Remove ${doctorDisplay(visit.doctor)} from the ${visit.placeLabel} camp on ${DateFormat('d MMM yyyy').format(visit.date)}? Tickets will be recalculated and related booking marks may be removed if the ticket no longer exists.',
         ),
         actions: [
           TextButton(
@@ -935,7 +932,7 @@ class _TravelHomeState extends State<TravelHome> {
                     final v = parsed.visits[i];
                     return ListTile(
                       dense: true,
-                      title: Text('${doctorDisplay(v.doctor)} · ${v.city.label}'),
+                      title: Text('${doctorDisplay(v.doctor)} · ${v.placeLabel}'),
                       subtitle: Text(DateFormat('EEE, d MMM yyyy').format(v.date)),
                     );
                   },
@@ -1015,7 +1012,7 @@ class _TravelHomeState extends State<TravelHome> {
         final travelDate = DateFormat('EEE, d MMM yyyy').format(_dateFor(leg));
         final campDate = DateFormat('d MMM').format(leg.campDate);
         buffer.writeln(
-          '- ${leg.from} -> ${leg.to}  |  $travelDate  |  ${leg.kind}  |  camp: ${leg.campCity.label} $campDate',
+          '- ${leg.from} -> ${leg.to}  |  $travelDate  |  ${leg.kind}  |  camp: ${leg.campPlace} $campDate',
         );
       }
     }
@@ -1966,16 +1963,21 @@ class _TravelHomeState extends State<TravelHome> {
             const SizedBox(height: 10),
             Row(
               children: [
-                _stationPill(leg.from),
+                Expanded(child: _stationPill(leg.from)),
                 const Padding(
                   padding: EdgeInsets.symmetric(horizontal: 9),
                   child: Icon(Icons.arrow_forward, size: 17, color: Color(0xff647381)),
                 ),
-                _stationPill(leg.to),
-                const Spacer(),
-                Text(
-                  leg.kind,
-                  style: TextStyle(fontSize: 10, color: Colors.blueGrey.shade600),
+                Expanded(child: _stationPill(leg.to)),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    leg.kind,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.end,
+                    style: TextStyle(fontSize: 10, color: Colors.blueGrey.shade600),
+                  ),
                 ),
               ],
             ),
@@ -2016,7 +2018,7 @@ class _TravelHomeState extends State<TravelHome> {
             ),
             if (leg.kind == 'Between camps')
               Text(
-                'Next camp: ${leg.campCity.label} · ${DateFormat('d MMM').format(leg.campDate)}',
+                'Next camp: ${leg.campPlace} · ${DateFormat('d MMM').format(leg.campDate)}',
                 style: TextStyle(fontSize: 11, color: Colors.blueGrey.shade600),
               ),
             if (isOverridden)
@@ -2058,15 +2060,20 @@ class _TravelHomeState extends State<TravelHome> {
     );
   }
 
-  Widget _stationPill(String station) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(
-          color: const Color(0xffedf4f5),
-          borderRadius: BorderRadius.circular(9),
-        ),
-        child: Text(
-          station,
-          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, letterSpacing: .5),
+  Widget _stationPill(String station) => Tooltip(
+        message: station,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: const Color(0xffedf4f5),
+            borderRadius: BorderRadius.circular(9),
+          ),
+          child: Text(
+            station,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, letterSpacing: .5),
+          ),
         ),
       );
 
@@ -2074,12 +2081,12 @@ class _TravelHomeState extends State<TravelHome> {
     final sorted = [..._visits]..sort(_compareVisits);
     final groups = <String, List<CampVisit>>{};
     for (final visit in sorted) {
-      final key = '${dateKey(visit.date)}|${visit.city.name}';
+      final key = '${dateKey(visit.date)}|${visit.placeLabel.toUpperCase()}';
       groups.putIfAbsent(key, () => []).add(visit);
     }
 
     final doctorCount = _visits.map((v) => v.doctor).toSet().length;
-    final cityCount = _visits.map((v) => v.city).toSet().length;
+    final cityCount = _visits.map((v) => v.placeLabel.toUpperCase()).toSet().length;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
@@ -2098,7 +2105,7 @@ class _TravelHomeState extends State<TravelHome> {
                       Text(
                         _visits.isEmpty
                             ? 'Imported visits, grouped by camp date.'
-                            : '${_visits.length} visit${_visits.length == 1 ? '' : 's'} · $doctorCount doctor${doctorCount == 1 ? '' : 's'} · $cityCount ${cityCount == 1 ? 'city' : 'cities'}',
+                            : '${_visits.length} visit${_visits.length == 1 ? '' : 's'} · $doctorCount doctor${doctorCount == 1 ? '' : 's'} · $cityCount ${cityCount == 1 ? 'place' : 'places'}',
                         style: const TextStyle(fontSize: 12, color: Color(0xff60717c)),
                       ),
                     ],
@@ -2128,7 +2135,7 @@ class _TravelHomeState extends State<TravelHome> {
         ...groups.entries.map((entry) {
           final visits = entry.value;
           final day = visits.first.date;
-          final city = visits.first.city;
+          final firstVisit = visits.first;
           return Card(
             margin: const EdgeInsets.only(bottom: 10),
             child: Padding(
@@ -2174,7 +2181,9 @@ class _TravelHomeState extends State<TravelHome> {
                           children: [
                             Text(DateFormat('EEEE').format(day), style: const TextStyle(fontWeight: FontWeight.w700)),
                             Text(
-                              '${city.label} (${city.station})',
+                              firstVisit.isManualRoute
+                                  ? firstVisit.placeLabel
+                                  : '${firstVisit.placeLabel} (${firstVisit.stationLabel})',
                               style: TextStyle(color: Colors.blueGrey.shade600, fontSize: 12),
                             ),
                           ],
@@ -2195,7 +2204,11 @@ class _TravelHomeState extends State<TravelHome> {
                           doctorDisplay(v.doctor),
                           style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                         ),
-                        subtitle: Text(v.city.label, style: const TextStyle(fontSize: 11)),
+                        subtitle: Text(
+                          v.isManualRoute ? '${v.travelFrom} → ${v.placeLabel}' : v.placeLabel,
+                          maxLines: 1, overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 11),
+                        ),
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [

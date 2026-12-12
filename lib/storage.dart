@@ -5,7 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'models.dart';
 
 const String kStorageKey = 'karunya.travel.v1';
-const int kSchemaVersion = 2;
+const int kSchemaVersion = 3;
 
 class AppState {
   const AppState({
@@ -45,7 +45,7 @@ class AppState {
       ..sort((a, b) {
         final byDate = a.date.compareTo(b.date);
         if (byDate != 0) return byDate;
-        final byCity = a.city.label.compareTo(b.city.label);
+        final byCity = a.placeLabel.compareTo(b.placeLabel);
         if (byCity != 0) return byCity;
         return a.doctor.compareTo(b.doctor);
       });

@@ -12,16 +12,52 @@ import 'models.dart';
 ///    trip with a return to TIR and start the later trip from TIR.
 /// 6. Same-station consecutive visits do not generate an inter-camp ticket, but
 ///    the stay is still considered part of the same trip.
+/// Manual visits instead create their specified route and optional return,
+/// independently of the automatic itinerary.
 List<TicketLeg> buildTicketLegs(List<CampVisit> visits) {
   final byDoctor = <String, List<CampVisit>>{};
+  final manualLegs = <TicketLeg>[];
   for (final visit in visits) {
     final doctor = normalizeDoctorName(visit.doctor);
     if (doctor.isEmpty) continue;
     final normalized = visit.copyWith(doctor: doctor, date: dateOnly(visit.date));
-    byDoctor.putIfAbsent(doctor, () => []).add(normalized);
+    if (normalized.isManualRoute) {
+      final from = normalizeLocation(normalized.travelFrom ?? '');
+      final to = normalizeLocation(normalized.placeLabel);
+      if (from.isEmpty || to.isEmpty || from.toUpperCase() == to.toUpperCase()) continue;
+      String manualId(String direction) =>
+          '$doctor|manual:${Uri.encodeComponent(from.toUpperCase())}>'
+          '${Uri.encodeComponent(to.toUpperCase())}:$direction|${dateKey(normalized.date)}';
+      manualLegs.add(TicketLeg(
+        id: manualId('out'),
+        doctor: doctor,
+        from: from,
+        to: to,
+        suggestedDate: normalized.date,
+        campCity: CampCity.custom,
+        campDate: normalized.date,
+        customCampPlace: to,
+        kind: 'To visit',
+      ));
+      if (normalized.includeReturn) {
+        manualLegs.add(TicketLeg(
+          id: manualId('back'),
+          doctor: doctor,
+          from: to,
+          to: from,
+          suggestedDate: normalized.date,
+          campCity: CampCity.custom,
+          campDate: normalized.date,
+          customCampPlace: to,
+          kind: 'Return trip',
+        ));
+      }
+    } else {
+      byDoctor.putIfAbsent(doctor, () => []).add(normalized);
+    }
   }
 
-  final result = <TicketLeg>[];
+  final result = <TicketLeg>[...manualLegs];
   for (final entry in byDoctor.entries) {
     final ordered = [...entry.value]..sort((a, b) {
         final byDate = a.date.compareTo(b.date);
