@@ -505,8 +505,9 @@ class _TravelHomeState extends State<TravelHome> {
         settings: _reminderSettings,
         pendingCount: _pendingCount,
       );
-    } catch (_) {
-      // Best-effort; do not block the main flow.
+    } catch (error) {
+      // Keep the app usable, but leave evidence for release-build diagnosis.
+      debugPrint('Daily reminder refresh failed: $error');
     }
   }
 
@@ -546,8 +547,8 @@ class _TravelHomeState extends State<TravelHome> {
         }
         await NotificationService.instance.saveTicketReminders(_ticketReminders);
       }
-    } catch (_) {
-      // Best-effort.
+    } catch (error) {
+      debugPrint('Ticket reminder refresh failed: $error');
     }
   }
 

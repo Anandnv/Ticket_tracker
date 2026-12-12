@@ -347,3 +347,9 @@ This file tracks changes made on each commit/push/PR for this repository.
 
 - Removed the redundant `dart:typed_data` import from the reminder service; Flutter's foundation library already exports the required type.
 - Flutter is unavailable in this sandbox, so rerun `flutter analyze` and `flutter test` locally to verify.
+
+### Investigate scheduled reminders in release builds
+
+- Added release R8/Gson keep rules for notification model fields, Gson adapters and TypeToken signatures, and retained the launcher icon used by notification lookup. Registered the rules in the Android release build. These address a documented release-shrinking risk for `flutter_local_notifications`; they are a possible fix, not a confirmed diagnosis of this device's failure.
+- Enabled non-sensitive scheduling diagnostics in release logs and log refresh errors that were previously swallowed, to distinguish scheduling rejection from a later Android delivery problem. Acceptance by Android does not itself prove delivery.
+- Validation: parsed Dart syntax and Android resource XML and reviewed the plugin's release guidance. Flutter, Android SDK and device are unavailable here; a fresh release APK and actual daily/ticket reminders, stop/snooze and reboot behavior still require testing.

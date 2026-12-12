@@ -295,7 +295,9 @@ class NotificationService {
   }
 
   void _logScheduleDiagnostic(String message) {
-    if (kDebugMode) debugPrint('Reminder diagnostics: $message');
+    // Keep scheduling diagnostics in release logs as well: an accepted request
+    // is not proof that Android delivered the reminder at the intended time.
+    debugPrint('Reminder diagnostics: $message');
   }
 
   Future<AndroidScheduleMode> _preferredAndroidScheduleMode() async {
