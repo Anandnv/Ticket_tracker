@@ -13,7 +13,7 @@ Core workflow, Supabase sync, local reminders, and per-ticket reminders are impl
 ## Features
 
 ### Tour plan & visits
-- Preloaded December 2026 sample plan for quick review.
+- Fresh installations start with an empty plan. Previously saved plans remain in place until changed by the user or normal cloud sync.
 - Import tour plan text and review parsed visits before applying; headings are optional. Dates and doctor names can be on each line. When a year or month is missing, the app asks for it; it asks separately for each unknown visit location. Recognized TVM/Thrissur labels remain optional context.
 - For an unknown location, choose Thrissur/Trivandrum or enter a custom From and To / visiting place with an optional return ticket. Numeric dates use day/month/year; two-digit years are interpreted as 2000–2099.
 - Add, edit, and delete visits manually. Enter a doctor, visit date, From location and To / visiting place; choose whether to add a return ticket.
@@ -56,13 +56,14 @@ Core workflow, Supabase sync, local reminders, and per-ticket reminders are impl
 - Shared workspace sync across devices using Supabase `workspace_state` table.
 - Realtime subscription for remote updates.
 - Local cache remains available offline (`shared_preferences`).
-- **Update every synced device before adding custom routes.** Older app versions cannot read them correctly and may overwrite shared data. Export a backup first.
-- Safe sync behavior: local save + cloud push when signed in; remote updates applied locally.
+- **Update every synced device before adding custom routes or clearing a shared plan.** Older app versions cannot read custom routes correctly and may repopulate an empty workspace with stale data. Export a backup first.
+- Local edits are saved and pushed when signed in; shared updates are applied locally. An existing empty shared plan is distinct from a missing workspace. If it conflicts with a nonempty local plan, choose whether to keep local or use the empty shared plan. Keeping local does not immediately push it, but a later local edit may replace the shared plan. Sync is last-write-wins, not conflict-free; simultaneous edits and old devices can overwrite changes.
 
 ### Backup / safety
 - Local JSON backup export/copy.
 - Restore from backup JSON.
-- Corrupt local-data recovery screen (does not silently overwrite with demo data).
+- **More actions → Clear plan** asks for confirmation and recommends a backup. When signed in it first attempts to clear the shared workspace; when signed out it clears only this device and cloud data may return on sign-in. Daily reminder settings are kept; the app attempts to cancel ticket reminders on each device as its plan is cleared. A failed cloud request may have an uncertain outcome; check the shared plan before retrying.
+- Corrupt local-data recovery screen (does not silently overwrite unreadable data).
 - Import reconciliation keeps booking/date overrides where ticket IDs still match.
 
 ### UI / app

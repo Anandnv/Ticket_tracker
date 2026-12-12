@@ -14,6 +14,11 @@ class AppState {
     required this.dateOverrides,
   });
 
+  const AppState.empty()
+      : visits = const [],
+        booked = const {},
+        dateOverrides = const {};
+
   final List<CampVisit> visits;
   final Map<String, bool> booked;
   final Map<String, String> dateOverrides; // legId -> YYYY-MM-DD
@@ -121,7 +126,7 @@ class AppStorage {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(kStorageKey);
     if (raw == null) {
-      return LoadResult(state: _demoState(), status: LoadStatus.fresh);
+      return const LoadResult(state: AppState.empty(), status: LoadStatus.fresh);
     }
     try {
       final decoded = jsonDecode(raw);
@@ -133,9 +138,9 @@ class AppStorage {
         status: LoadStatus.loaded,
       );
     } catch (e) {
-      // Do NOT silently replace corrupted data with demo data.
+      // Do NOT overwrite unreadable data; preserve the raw backup for recovery.
       return LoadResult(
-        state: _emptyState(),
+        state: const AppState.empty(),
         status: LoadStatus.corrupt,
         error: e.toString(),
         rawBackup: raw,
@@ -145,7 +150,8 @@ class AppStorage {
 
   Future<void> save(AppState state) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(kStorageKey, jsonEncode(state.toJson()));
+    final saved = await prefs.setString(kStorageKey, jsonEncode(state.toJson()));
+    if (!saved) throw StateError('Could not save the plan on this device.');
   }
 
   Future<void> clear() async {
@@ -169,37 +175,7 @@ class AppStorage {
     }
     return state;
   }
-
-  AppState _demoState() => AppState(
-        visits: demoDecemberVisits(),
-        booked: const {},
-        dateOverrides: const {},
-      );
-
-  AppState _emptyState() => const AppState(
-        visits: [],
-        booked: {},
-        dateOverrides: {},
-      );
 }
-
-/// Demo plan matching the December 2026 tour plan from the README.
-List<CampVisit> demoDecemberVisits() => [
-      CampVisit(doctor: 'Suhail', date: DateTime(2026, 12, 3), city: CampCity.thrissur),
-      CampVisit(doctor: 'Suhail', date: DateTime(2026, 12, 4), city: CampCity.trivandrum),
-      CampVisit(doctor: 'Tahsin', date: DateTime(2026, 12, 10), city: CampCity.thrissur),
-      CampVisit(doctor: 'Musafir', date: DateTime(2026, 12, 10), city: CampCity.thrissur),
-      CampVisit(doctor: 'Tahsin', date: DateTime(2026, 12, 11), city: CampCity.trivandrum),
-      CampVisit(doctor: 'Musafir', date: DateTime(2026, 12, 11), city: CampCity.trivandrum),
-      CampVisit(doctor: 'Musthafa', date: DateTime(2026, 12, 11), city: CampCity.trivandrum),
-      CampVisit(doctor: 'Musafir', date: DateTime(2026, 12, 17), city: CampCity.thrissur),
-      CampVisit(doctor: 'Tahsin', date: DateTime(2026, 12, 21), city: CampCity.trivandrum),
-      CampVisit(doctor: 'Musafir', date: DateTime(2026, 12, 21), city: CampCity.trivandrum),
-      CampVisit(doctor: 'Musthafa', date: DateTime(2026, 12, 21), city: CampCity.trivandrum),
-      CampVisit(doctor: 'Tahsin', date: DateTime(2026, 12, 22), city: CampCity.thrissur),
-      CampVisit(doctor: 'Musafir', date: DateTime(2026, 12, 22), city: CampCity.thrissur),
-      CampVisit(doctor: 'Musafir', date: DateTime(2026, 12, 29), city: CampCity.trivandrum),
-    ];
 
 /// Reconciles booking/override state against a new set of legs.
 /// Keeps only entries whose leg IDs still exist. Returns counts for UI feedback.
