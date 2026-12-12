@@ -3,7 +3,6 @@ package com.dexterous.flutterlocalnotifications;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
-import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
@@ -21,23 +20,23 @@ import android.util.Log;
 
 import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
+import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
 
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Set;
 
 /** App-specific addition: alarm playback is independent of notification sounds. */
 public final class AlarmPlaybackService extends Service {
   private static final String TAG = "TravelAlarmPlayback";
-  private static final String AUDIO_CHANNEL = "travel_alarm_playback_v1";
   private static final String ERROR_CHANNEL = "travel_alarm_playback_errors_v1";
   private static final String ACTION_START = "travel_alarm.START";
-  private static final String ACTION_STOP_ALL = "travel_alarm.STOP_ALL";
   private static final String EXTRA_ID = "notification_id";
-  private static final int FOREGROUND_ID = 9001; // Outside daily/ticket/snooze IDs.
+  private static final String EXTRA_NOTIFICATION = "notification";
   @Nullable private static AlarmPlaybackService active;
-  // Receivers and service callbacks run on the main thread. Tracking requests
-  // prevents an immediate Stop tap racing a not-yet-started service.
+  // The plugin, receivers, and service callbacks run on the main thread.
   private static final Set<Integer> requested = new HashSet<>();
 
   private final Handler handler = new Handler(Looper.getMainLooper());
@@ -47,29 +46,48 @@ public final class AlarmPlaybackService extends Service {
           handler.postDelayed(task, delayMillis);
         }
         @Override public void remove(Runnable task) { handler.removeCallbacks(task); }
-      }, this::finishAlarm);
+      }, this::expireAlarm);
+  // Each distinct reminder retains its own controls. The first notification is
+  // the service's foreground notification; no second playback card is created.
+  private final LinkedHashMap<Integer, Notification> ringing = new LinkedHashMap<>();
+  @Nullable private Integer foregroundId;
   @Nullable private MediaPlayer player;
   private int lastStartId;
 
   /** Called by the existing scheduler, including for snoozed alarms. */
-  static void startForNotification(Context context, int notificationId) {
+  static void startForNotification(Context context, int id, Notification notification) {
     Intent intent = new Intent(context, AlarmPlaybackService.class)
-        .setAction(ACTION_START).putExtra(EXTRA_ID, notificationId);
-    requested.add(notificationId);
+        .setAction(ACTION_START).putExtra(EXTRA_ID, id)
+        .putExtra(EXTRA_NOTIFICATION, notification);
+    requested.add(id);
     try {
       ContextCompat.startForegroundService(context, intent);
     } catch (RuntimeException error) {
-      requested.remove(notificationId);
+      requested.remove(id);
       Log.e(TAG, "Android refused to start alarm playback", error);
-      showPlaybackError(context, notificationId);
+      makeDismissible(context, id, notification);
+      showPlaybackError(context, id);
     }
   }
 
-  /** Stop just the corresponding alarm; others may be ringing simultaneously. */
-  static void stopForNotification(int notificationId) {
-    requested.remove(notificationId);
+  /** Stop only the corresponding alarm; other reminders may still be ringing. */
+  static void stopForNotification(int id) {
+    requested.remove(id);
     AlarmPlaybackService service = active;
-    if (service != null) service.finishAlarm(notificationId);
+    if (service != null) service.finishAlarm(id, false);
+  }
+
+  /** Restore Stop/Snooze if Android allows the ongoing notification to be swiped. */
+  static void restoreIfRinging(int id) {
+    AlarmPlaybackService service = active;
+    if (service == null) return;
+    Notification notification = service.ringing.get(id);
+    if (notification == null) return;
+    try {
+      NotificationManagerCompat.from(service).notify(id, notification);
+    } catch (RuntimeException error) {
+      Log.e(TAG, "Could not restore alarm controls", error);
+    }
   }
 
   @Override public void onCreate() {
@@ -77,36 +95,48 @@ public final class AlarmPlaybackService extends Service {
     active = this;
   }
 
-  @Override public int onStartCommand(@Nullable Intent intent, int flags, int startId) {
+  @Override @SuppressWarnings("deprecation")
+  public int onStartCommand(@Nullable Intent intent, int flags, int startId) {
     lastStartId = startId;
-    if (intent == null || ACTION_STOP_ALL.equals(intent.getAction())) {
-      stopAll();
-      return START_NOT_STICKY;
-    }
-    if (!ACTION_START.equals(intent.getAction()) || !intent.hasExtra(EXTRA_ID)) {
-      stopAll();
+    if (intent == null || !ACTION_START.equals(intent.getAction()) || !intent.hasExtra(EXTRA_ID)) {
+      if (ringing.isEmpty()) stopSelf(startId);
       return START_NOT_STICKY;
     }
     int id = intent.getIntExtra(EXTRA_ID, -1);
     if (!requested.contains(id)) {
-      if (expirations.isEmpty()) stopSelf(startId);
+      if (ringing.isEmpty()) stopSelf(startId);
+      return START_NOT_STICKY;
+    }
+    Notification notification = intent.getParcelableExtra(EXTRA_NOTIFICATION);
+    if (notification == null) {
+      requested.remove(id);
+      Log.e(TAG, "Alarm notification missing; cannot start foreground playback");
+      showPlaybackError(this, id);
+      if (ringing.isEmpty()) stopSelf(startId);
       return START_NOT_STICKY;
     }
     try {
-      Notification foreground = foregroundNotification();
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        startForeground(FOREGROUND_ID, foreground, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
-      } else {
-        startForeground(FOREGROUND_ID, foreground);
-      }
+      ringing.put(id, notification);
+      // Promote only the first notification. Other simultaneous reminders keep
+      // their own ongoing controls and are promoted if the first one stops.
+      if (foregroundId == null) promote(id, notification);
       expirations.start(id);
       if (player == null) startAudio(id);
     } catch (Exception error) {
       Log.e(TAG, "Could not play reminder alarm", error);
+      finishAlarm(id, true);
       showPlaybackError(this, id);
-      finishAlarm(id);
     }
     return START_NOT_STICKY;
+  }
+
+  private void promote(int id, Notification notification) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      startForeground(id, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+    } else {
+      startForeground(id, notification);
+    }
+    foregroundId = id;
   }
 
   private void startAudio(int id) throws Exception {
@@ -117,15 +147,14 @@ public final class AlarmPlaybackService extends Service {
       candidate.setAudioAttributes(new AudioAttributes.Builder()
           .setUsage(AudioAttributes.USAGE_ALARM)
           .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
-      // Keep the process awake so the one-minute stop timer also runs while
-      // the screen is off. The wake lock is released with the MediaPlayer.
+      // The wake lock is released with the MediaPlayer at stop or timeout.
       candidate.setWakeMode(this, PowerManager.PARTIAL_WAKE_LOCK);
       candidate.setDataSource(this, alarm);
       candidate.setLooping(true);
       candidate.setOnErrorListener((ignored, what, extra) -> {
         Log.e(TAG, "Alarm playback failed: " + what + "/" + extra);
+        stopAllAndKeepNotifications();
         showPlaybackError(this, id);
-        stopAll();
         return true;
       });
       candidate.prepare();
@@ -137,23 +166,60 @@ public final class AlarmPlaybackService extends Service {
     }
   }
 
-  private void finishAlarm(int id) {
+  private void expireAlarm(int id) {
+    // After the one-minute limit the sound has stopped, so the remaining
+    // reminder can be dismissed normally or snoozed for another occurrence.
+    finishAlarm(id, true);
+  }
+
+  private void finishAlarm(int id, boolean keepNotification) {
     requested.remove(id);
     expirations.cancel(id);
-    if (expirations.isEmpty()) stopServiceIfIdle();
+    Notification ended = ringing.remove(id);
+    if (foregroundId != null && foregroundId == id) {
+      if (ringing.isEmpty()) {
+        stopForeground(false); // Leave the reminder until handled or dismissed.
+        foregroundId = null;
+      } else {
+        Map.Entry<Integer, Notification> next = ringing.entrySet().iterator().next();
+        try {
+          promote(next.getKey(), next.getValue());
+        } catch (RuntimeException error) {
+          Log.e(TAG, "Could not transfer foreground alarm notification", error);
+          stopAllAndKeepNotifications();
+          showPlaybackError(this, next.getKey());
+        }
+      }
+    }
+    if (keepNotification && ended != null) makeDismissible(this, id, ended);
+    if (ringing.isEmpty()) {
+      releaseAudio();
+      // Do not stop a newer alarm request already queued for delivery.
+      stopSelfResult(lastStartId);
+    }
   }
 
-  private void stopAll() {
+  private void stopAllAndKeepNotifications() {
     requested.clear();
     expirations.cancelAll();
-    stopServiceIfIdle();
+    stopForeground(false);
+    foregroundId = null;
+    for (Map.Entry<Integer, Notification> item : ringing.entrySet()) {
+      makeDismissible(this, item.getKey(), item.getValue());
+    }
+    ringing.clear();
+    releaseAudio();
+    stopSelfResult(lastStartId);
   }
 
-  private void stopServiceIfIdle() {
-    releaseAudio();
-    stopForeground(true);
-    // Do not stop a newer alarm request that is already queued for delivery.
-    stopSelfResult(lastStartId);
+  private static void makeDismissible(Context context, int id, Notification notification) {
+    notification.flags &= ~(Notification.FLAG_ONGOING_EVENT | Notification.FLAG_FOREGROUND_SERVICE);
+    notification.deleteIntent = null;
+    try {
+      NotificationManagerCompat.from(context).notify(id, notification);
+    } catch (RuntimeException error) {
+      Log.e(TAG, "Could not update reminder notification", error);
+    }
   }
 
   private void releaseAudio() {
@@ -166,40 +232,24 @@ public final class AlarmPlaybackService extends Service {
   }
 
   @Override public void onDestroy() {
-    // A newer service start may already be queued; retain its requested ID.
     expirations.cancelAll();
     releaseAudio();
+    if (!ringing.isEmpty()) {
+      // If Android ends the service unexpectedly, don't leave the remaining
+      // reminder cards permanently ongoing after sound has stopped.
+      stopForeground(false);
+      for (Map.Entry<Integer, Notification> item : ringing.entrySet()) {
+        makeDismissible(this, item.getKey(), item.getValue());
+      }
+      ringing.clear();
+      foregroundId = null;
+    }
+    // A newer service start may already be queued; retain its requested ID.
     if (active == this) active = null;
     super.onDestroy();
   }
 
   @Nullable @Override public IBinder onBind(Intent intent) { return null; }
-
-  private Notification foregroundNotification() {
-    NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-      NotificationChannel channel = new NotificationChannel(
-          AUDIO_CHANNEL, "Active alarm playback", NotificationManager.IMPORTANCE_LOW);
-      channel.setSound(null, null);
-      manager.createNotificationChannel(channel);
-    }
-    int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
-    PendingIntent stop = PendingIntent.getService(this, 0,
-        new Intent(this, AlarmPlaybackService.class).setAction(ACTION_STOP_ALL), flags);
-    Intent launch = getPackageManager().getLaunchIntentForPackage(getPackageName());
-    NotificationCompat.Builder builder = new NotificationCompat.Builder(this, AUDIO_CHANNEL)
-        .setSmallIcon(getApplicationInfo().icon)
-        .setContentTitle("Travel reminder ringing")
-        .setContentText("Use Stop or Snooze on the reminder notification.")
-        .setOngoing(true)
-        .setSilent(true)
-        .addAction(0, "Stop ringing", stop);
-    if (launch != null) {
-      builder.setContentIntent(PendingIntent.getActivity(this, 0, launch, flags));
-    }
-    return builder.build();
-  }
 
   private static void showPlaybackError(Context context, int id) {
     try {

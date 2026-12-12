@@ -9,6 +9,8 @@ void main() {
     expect(details.category, AndroidNotificationCategory.alarm);
     expect(details.audioAttributesUsage, AudioAttributesUsage.alarm);
     expect(details.playSound, isFalse);
+    expect(details.ongoing, isTrue);
+    expect(details.autoCancel, isFalse);
     expect(details.additionalFlags, isNull);
     expect(details.actions!.map((action) => action.title), ['Stop', 'Snooze 10 min']);
   });
