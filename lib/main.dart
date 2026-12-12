@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import 'models.dart';
 import 'notification_service.dart';
 import 'plan_parser.dart';
+import 'plan_import_dialog.dart';
 import 'route_planner.dart';
 import 'storage.dart';
 import 'supabase_config.dart';
@@ -942,58 +943,10 @@ class _TravelHomeState extends State<TravelHome> {
   }
 
   Future<void> _importPlan() async {
-    final controller = TextEditingController();
     final parsed = await showDialog<PlanParseResult>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Import monthly tour plan'),
-        content: SizedBox(
-          width: 560,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Paste the monthly visit text. You will review parsed visits before applying.',
-                style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade700),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: controller,
-                maxLines: 12,
-                autofocus: true,
-                decoration: const InputDecoration(
-                  hintText: 'Paste the tour plan here…',
-                  border: OutlineInputBorder(),
-                  alignLabelWithHint: true,
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          FilledButton.icon(
-            onPressed: () {
-              try {
-                final result = parseTourPlanDetailed(controller.text);
-                Navigator.pop(context, result);
-              } on FormatException catch (e) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text(e.message)),
-                );
-              }
-            },
-            icon: const Icon(Icons.fact_check_outlined),
-            label: const Text('Review import'),
-          ),
-        ],
-      ),
+      builder: (_) => const PlanImportDialog(),
     );
-    controller.dispose();
     if (parsed == null || !mounted) return;
 
     final accepted = await showDialog<bool>(

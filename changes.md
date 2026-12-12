@@ -292,3 +292,9 @@ This file tracks changes made on each commit/push/PR for this repository.
 - Fall back to exact-while-idle and then inexact scheduling if the preferred mode fails; debug diagnostics identify the mode accepted. An accepted scheduling request does not guarantee on-time delivery.
 - Added unit tests for the scheduling fallback order and failure reporting, and documented the visible system behavior and timezone.
 - Validation: Flutter/Dart and a physical Android device are unavailable in the sandbox, so analyzer, tests, and delivery timing still require local verification.
+
+### Harden the plan import dialog lifecycle
+
+- Moved the plan import text controller into a stateful dialog so it is disposed when the dialog is actually removed, rather than immediately when it starts closing. This addresses a potential lifecycle error when cancelling or opening the review dialog.
+- Made the import content scrollable and display parsing errors within the dialog; added widget tests for cancel, review, and correcting invalid input.
+- The reported Flutter `_dependents.isEmpty` assertion has not been reproduced here; a full exception trace and device confirmation are still needed if it persists. Flutter/Dart are unavailable in this sandbox, so the new tests and analyzer were not run here.
