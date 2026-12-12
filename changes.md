@@ -342,3 +342,8 @@ This file tracks changes made on each commit/push/PR for this repository.
 - Snoozes use separate schedule IDs so they do not overwrite the next recurring daily reminder; disabling/removing reminders, booking a ticket (including after cloud updates) or explicitly editing its time cancels the corresponding snooze. The notification action receiver works without opening the app UI and attempts a visible warning if snooze scheduling fails.
 - Use a new Android notification channel so earlier channel sound settings do not silently prevent the change. Updated reminder UI and README with settings and limitations. This is alarm-style notification behavior, not a guaranteed full-screen clock alarm; Android sound, exact timing, repetition, background actions and reboot behavior depend on the device and settings.
 - Validation in this sandbox: Dart syntax and Android manifest XML checks only; Flutter/Dart and an Android device are unavailable. Analyzer, tests, both reminder types, test alarm, Stop/Snooze, lock screen, app-closed, reboot and OnePlus/ColorOS behavior must be verified before relying on the alarms.
+
+### Analyzer cleanup
+
+- Removed the redundant `dart:typed_data` import from the reminder service; Flutter's foundation library already exports the required type.
+- Flutter is unavailable in this sandbox, so rerun `flutter analyze` and `flutter test` locally to verify.
