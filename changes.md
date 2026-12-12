@@ -279,3 +279,9 @@ This file tracks changes made on each commit/push/PR for this repository.
 
 #### Validation
 - Not run in this sandbox (Flutter/Dart unavailable). User should rebuild app and verify on Android device/emulator (Android 14 requires allowing Alarms & reminders for exact scheduling).
+
+### Reminder scheduling diagnostics
+
+- Added debug-only diagnostics for exact-alarm permission checks, requested scheduling mode, scheduled time and timezone, past reminder rejection, and inexact fallback. No ticket names or routes are logged.
+- These logs are diagnostic only; they do not change reminder scheduling or establish that a notification was delivered.
+- Validation: `git diff --check` passed. Flutter/Dart and a physical Android device were unavailable in the sandbox; device verification is still required.

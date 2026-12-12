@@ -165,16 +165,27 @@ class NotificationService {
     }
   }
 
+  void _logScheduleDiagnostic(String message) {
+    if (kDebugMode) debugPrint('Reminder diagnostics: $message');
+  }
+
   Future<AndroidScheduleMode> _preferredAndroidScheduleMode() async {
-    if (!_available) return AndroidScheduleMode.inexactAllowWhileIdle;
+    if (!_available) {
+      _logScheduleDiagnostic('Notification service unavailable; using inexact mode.');
+      return AndroidScheduleMode.inexactAllowWhileIdle;
+    }
     final android = _plugin.resolvePlatformSpecificImplementation<
         AndroidFlutterLocalNotificationsPlugin>();
-    if (android == null) return AndroidScheduleMode.inexactAllowWhileIdle;
+    if (android == null) {
+      _logScheduleDiagnostic('Android notification implementation unavailable; using inexact mode.');
+      return AndroidScheduleMode.inexactAllowWhileIdle;
+    }
     try {
-      final canExact = await android.canScheduleExactNotifications() ?? false;
-      if (canExact) return AndroidScheduleMode.exactAllowWhileIdle;
-    } catch (_) {
-      // Fall back to inexact.
+      final canExact = await android.canScheduleExactNotifications();
+      _logScheduleDiagnostic('Exact alarm permission check: $canExact');
+      if (canExact == true) return AndroidScheduleMode.exactAllowWhileIdle;
+    } catch (e) {
+      _logScheduleDiagnostic('Exact alarm permission check failed: $e');
     }
     return AndroidScheduleMode.inexactAllowWhileIdle;
   }
@@ -240,6 +251,7 @@ class NotificationService {
     );
 
     final scheduleMode = await _preferredAndroidScheduleMode();
+    _logScheduleDiagnostic('Daily reminder requested for $scheduled (${tz.local.name}), mode: $scheduleMode');
     try {
       await _plugin.zonedSchedule(
         _dailyReminderId,
@@ -252,6 +264,7 @@ class NotificationService {
             UILocalNotificationDateInterpretation.absoluteTime,
         matchDateTimeComponents: DateTimeComponents.time,
       );
+      _logScheduleDiagnostic('Daily reminder scheduling request accepted: $scheduleMode');
     } catch (e) {
       debugPrint('Failed to schedule reminder ($scheduleMode): $e');
       // Fallback to inexact if exact scheduling is not permitted.
@@ -268,6 +281,7 @@ class NotificationService {
                 UILocalNotificationDateInterpretation.absoluteTime,
             matchDateTimeComponents: DateTimeComponents.time,
           );
+          _logScheduleDiagnostic('Daily reminder inexact fallback request accepted.');
         } catch (e2) {
           debugPrint('Failed to schedule inexact reminder fallback: $e2');
         }
@@ -378,6 +392,7 @@ class NotificationService {
     );
     if (!scheduled.isAfter(tz.TZDateTime.now(tz.local))) {
       // Don't schedule past reminders; keep the saved setting for user visibility.
+      _logScheduleDiagnostic('Ticket reminder not scheduled: $scheduled is in the past (${tz.local.name}).');
       return;
     }
 
@@ -393,6 +408,7 @@ class NotificationService {
     );
 
     final scheduleMode = await _preferredAndroidScheduleMode();
+    _logScheduleDiagnostic('Ticket reminder requested for $scheduled (${tz.local.name}), mode: $scheduleMode');
     try {
       await _plugin.zonedSchedule(
         id,
@@ -404,6 +420,7 @@ class NotificationService {
         uiLocalNotificationDateInterpretation:
             UILocalNotificationDateInterpretation.absoluteTime,
       );
+      _logScheduleDiagnostic('Ticket reminder scheduling request accepted: $scheduleMode');
     } catch (e) {
       debugPrint('Failed to schedule ticket reminder ($scheduleMode): $e');
       if (scheduleMode == AndroidScheduleMode.exactAllowWhileIdle) {
@@ -418,6 +435,7 @@ class NotificationService {
             uiLocalNotificationDateInterpretation:
                 UILocalNotificationDateInterpretation.absoluteTime,
           );
+          _logScheduleDiagnostic('Ticket reminder inexact fallback request accepted.');
         } catch (e2) {
           debugPrint('Failed to schedule inexact ticket reminder fallback: $e2');
         }
