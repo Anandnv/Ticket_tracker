@@ -1,7 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:karunya_camp_travel/models.dart';
 import 'package:karunya_camp_travel/route_planner.dart';
-import 'package:karunya_camp_travel/storage.dart';
 import 'package:karunya_camp_travel/travel_engine.dart';
 import 'package:karunya_camp_travel/travel_resolution.dart';
 import 'package:karunya_camp_travel/travel_validation.dart';
@@ -37,8 +36,17 @@ void main() {
     expect(const TravelValidator().validate(plan).passed, isTrue);
   });
 
-  test('counts campaigns once across multiple doctors and validates demo', () {
-    final plan = const TravelEngine().generate(demoDecemberVisits());
+  test('counts campaigns once across multiple doctors and validates December fixture', () {
+    final december = [
+      visit('Suhail', 12, 3, CampCity.thrissur), visit('Suhail', 12, 4, CampCity.trivandrum),
+      visit('Tahsin', 12, 10, CampCity.thrissur), visit('Musafir', 12, 10, CampCity.thrissur),
+      visit('Tahsin', 12, 11, CampCity.trivandrum), visit('Musafir', 12, 11, CampCity.trivandrum),
+      visit('Musthafa', 12, 11, CampCity.trivandrum), visit('Musafir', 12, 17, CampCity.thrissur),
+      visit('Tahsin', 12, 21, CampCity.trivandrum), visit('Musafir', 12, 21, CampCity.trivandrum),
+      visit('Musthafa', 12, 21, CampCity.trivandrum), visit('Tahsin', 12, 22, CampCity.thrissur),
+      visit('Musafir', 12, 22, CampCity.thrissur), visit('Musafir', 12, 29, CampCity.trivandrum),
+    ];
+    final plan = const TravelEngine().generate(december);
     final result = const TravelValidator().validate(plan);
     expect(result.campaignsIncluded, 8);
     expect(result.doctors, 4);

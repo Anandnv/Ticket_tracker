@@ -132,8 +132,19 @@ void main() {
     expect(find.text('Travel plan generated successfully. Automatic validation completed. AI review currently unavailable.'), findsOneWidget);
   });
 
-  testWidgets('navigation and copy do not repeat AI for an unchanged plan', (tester) async {
+  testWidgets('a fresh empty plan does not request AI', (tester) async {
     final ai = _Ai();
+    await tester.pumpWidget(KarunyaTravelApp(aiClient: ai, reviewCache: MemoryReviewCache()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Generate Travel Plan').first);
+    await tester.pumpAndSettle();
+    expect(ai.reviews, 0);
+    expect(find.text('No travel routes yet. Import a tour plan or add visits, then generate the travel plan.'), findsOneWidget);
+  });
+
+  testWidgets('navigation and copy reuse AI; clearing removes the dashboard state', (tester) async {
+    final ai = _Ai();
+    await AppStorage().save(AppState(visits: [CampVisit(doctor: 'Suhail', date: DateTime(2026, 12, 3), city: CampCity.thrissur)], booked: const {}, dateOverrides: const {}));
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async => null);
     await tester.pumpWidget(KarunyaTravelApp(aiClient: ai, reviewCache: MemoryReviewCache()));
     await tester.pumpAndSettle();
@@ -147,6 +158,18 @@ void main() {
     await tester.ensureVisible(find.text('Copy All Routes'));
     await tester.tap(find.text('Copy All Routes'));
     await tester.pumpAndSettle();
+    expect(ai.reviews, 1);
+    await tester.tap(find.byTooltip('More actions'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Clear plan'));
+    await tester.tap(find.text('Clear plan'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Clear plan').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Travel plan').last);
+    await tester.pumpAndSettle();
+    expect(find.text('No travel routes yet. Import a tour plan or add visits, then generate the travel plan.'), findsOneWidget);
+    expect(find.text('AI Review: NOT REQUESTED'), findsOneWidget);
     expect(ai.reviews, 1);
   });
 }

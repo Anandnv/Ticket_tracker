@@ -1363,9 +1363,12 @@ class _TravelHomeState extends State<TravelHome> {
         _doctorFilter = 'All';
         _pendingOnly = false;
         _tab = 0;
+        _aiResult = null;
+        _aiPending = false;
         _syncStatus = signedIn ? 'Synced' : _syncStatus;
         if (signedIn) _lastSyncedAt = DateTime.now();
       });
+      _refreshTravelPlan(autoAi: false);
       await _refreshReminderSchedule();
       final remindersCleared = await _refreshTicketReminders();
       if (!mounted) return;
