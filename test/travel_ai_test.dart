@@ -122,6 +122,28 @@ Visit #1: 16 (Wednesday) dr.Hareesh
     expect(datesInText('December 2026\n13-11-26 TVM - Dr. Anand'), {'2026-11-13'});
   });
 
+  test('month and year headings are not treated as days', () {
+    for (final heading in ['December 2026', 'DEC 2026 - camp plan', 'December 2026\nTVM:']) {
+      expect(datesInText(heading), isEmpty);
+    }
+    expect(datesInText('December 2026\nDecember 14 2026 - Dr. Anand'), {'2026-12-14'});
+    expect(datesInText('December 2026\n14th December 2026 - Dr. Anand'), {'2026-12-14'});
+    expect(datesInText('December 20 2026 - Dr. Anand'), {'2026-12-20'});
+  });
+
+  test('AI cannot use a heading year as a campaign day', () async {
+    final ai = FakeAi(understanding: {'campaigns': [campaign(date: '2026-12-20')], 'warnings': []});
+    final draft = await service.understand('December 2026\n14 dr.Tahsin', ai);
+    expect(draft.entries.single.dateNeedsReview, isTrue);
+    expect(() => draft.resolve(), throwsFormatException);
+  });
+
+  test('ISO dates do not also produce numeric day and month fragments', () {
+    expect(datesInText('2026-12-10 - Dr. Anand'), {'2026-12-10'});
+    expect(datesInText('December 2026\n2026/12/10 - Dr. Anand'), {'2026-12-10'});
+    expect(datesInText('2026-11-05 - Dr. Anand'), {'2026-11-05'});
+  });
+
   test('AI review is cached for unchanged inputs and anonymizes all identifiers', () async {
     final ai = FakeAi();
     final cache = MemoryReviewCache();

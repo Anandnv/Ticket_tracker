@@ -368,18 +368,22 @@ Set<String> datesInText(String text) {
     final date = DateTime(year, month, day);
     if (date.year == year && date.month == month && date.day == day) found.add(dateKey(date));
   }
-  for (final m in RegExp(r'\b(20\d{2})-(\d{1,2})-(\d{1,2})\b').allMatches(text)) { add(int.parse(m.group(1)!), int.parse(m.group(2)!), int.parse(m.group(3)!)); }
+  final isoDates = RegExp(r'\b(20\d{2})[-/](\d{1,2})[-/](\d{1,2})\b').allMatches(text).toList();
+  for (final m in isoDates) { add(int.parse(m.group(1)!), int.parse(m.group(2)!), int.parse(m.group(3)!)); }
   for (final m in RegExp(r'\b(\d{1,2})[/-](\d{1,2})(?:[/-](\d{4}|\d{2}))?\b').allMatches(text)) {
+    // The tail of an ISO date is not a separate day/month date.
+    if (isoDates.any((iso) => m.start >= iso.start && m.start < iso.end)) continue;
     final raw = m.group(3);
     final year = raw == null ? globalYear : (raw.length == 2 ? 2000 + int.parse(raw) : int.parse(raw));
     add(year, int.parse(m.group(2)!), int.parse(m.group(1)!));
   }
-  final names = r'(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)';
+  final names = r'\b(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\b';
   int month(String raw) { final key = raw.toLowerCase().substring(0, 3); return months.indexWhere((m) => m.startsWith(key)) + 1; }
-  for (final m in RegExp('$names\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:\\s*[,.-]?\\s*(20\\d{2}))?', caseSensitive: false).allMatches(text)) {
+  // The day must end at a word boundary so "December 2026" is not day 20.
+  for (final m in RegExp('$names\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b(?:\\s*[,.-]?\\s*(20\\d{2})\\b)?', caseSensitive: false).allMatches(text)) {
     add(m.group(3) == null ? globalYear : int.parse(m.group(3)!), month(m.group(1)!), int.parse(m.group(2)!));
   }
-  for (final m in RegExp('\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+$names(?:\\s*[,.-]?\\s*(20\\d{2}))?', caseSensitive: false).allMatches(text)) {
+  for (final m in RegExp('\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+$names(?:\\s*[,.-]?\\s*(20\\d{2})\\b)?', caseSensitive: false).allMatches(text)) {
     add(m.group(3) == null ? globalYear : int.parse(m.group(3)!), month(m.group(2)!), int.parse(m.group(1)!));
   }
   if (globalMonth != null && globalYear != null) {
