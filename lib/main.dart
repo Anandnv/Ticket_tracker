@@ -223,7 +223,9 @@ class _TravelHomeState extends State<TravelHome> {
 
   void _retryAiAfterSignIn() {
     if (!mounted || !_aiClient.isAvailable || _visits.isEmpty ||
-        (_aiResult?.reason != AiUnavailableReason.signIn && _aiResult?.reason != AiUnavailableReason.sessionExpired)) return;
+        (_aiResult?.reason != AiUnavailableReason.signIn && _aiResult?.reason != AiUnavailableReason.sessionExpired)) {
+      return;
+    }
     if (_autoAiReview) {
       _verifyWithAi();
     } else {
