@@ -13,7 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'helpers/widget_helpers.dart';
 
 class _Ai implements TravelAiClient {
-  _Ai({this.fail = false, this.available = true, this.reviewResponse});
+  _Ai({this.fail = false, this.available = true});
   final bool fail;
   bool available;
   Object? reviewResponse;
