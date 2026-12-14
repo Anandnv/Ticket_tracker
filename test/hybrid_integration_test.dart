@@ -213,6 +213,33 @@ void main() {
     expect(find.text('Travel plan generated successfully. Automatic validation completed. AI review currently unavailable.'), findsOneWidget);
   });
 
+  testWidgets('Copy AI diagnostics copies only safe failure fields', (tester) async {
+    final ai = _Ai(fail: true);
+    await AppStorage().save(AppState(visits: [CampVisit(doctor: 'Suhail', date: DateTime(2026, 12, 3), city: CampCity.thrissur)], booked: const {}, dateOverrides: const {}));
+    String? copied;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String?;
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await tester.pumpWidget(KarunyaTravelApp(aiClient: ai, reviewCache: MemoryReviewCache()));
+    await tester.pumpAndSettle();
+    await tester.tap(overviewButton('Generate Travel Plan'));
+    await tester.pumpAndSettle();
+    final button = find.text('Copy AI diagnostics');
+    await reveal(tester, button, dashboardScrollable());
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(copied, contains('AI diagnostics'));
+    expect(copied, contains('Status: unavailable'));
+    expect(copied, contains('Reason: unknown'));
+    expect(copied, contains('Code: unknown'));
+    expect(copied, contains('Time (UTC):'));
+    expect(copied, isNot(contains('Suhail')));
+    expect(copied, isNot(contains('offline')));
+    expect(find.text('AI diagnostics copied. No keys or plan details are included.'), findsOneWidget);
+  });
+
   testWidgets('signed-out AI explains sign-in and can be retried when available', (tester) async {
     final ai = _Ai(available: false);
     await AppStorage().save(AppState(visits: [CampVisit(doctor: 'Suhail', date: DateTime(2026, 12, 3), city: CampCity.thrissur)], booked: const {}, dateOverrides: const {}));

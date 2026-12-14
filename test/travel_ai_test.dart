@@ -263,6 +263,62 @@ Visit #1: 16 (Wednesday) dr.Hareesh
     expect(AiUnavailableReason.providerAuth.message, isNot(contains('private')));
   });
 
+  test('AI diagnostics only include allowlisted fields and never raw messages', () {
+    const id = '11111111-2222-4333-8444-555555555555';
+    final diagnostic = aiDiagnosticFromResponse(503, {'code': 'provider_unavailable', 'requestId': id, 'attempts': 2, 'providerStatus': 503, 'elapsedMs': 1250, 'stage': 'provider', 'error': 'private API key and doctor', 'message': 'patient data'}, requestId: 'wrong');
+    final text = formatAiDiagnostics(AiReviewResult(status: 'unavailable', reason: AiUnavailableReason.providerUnavailable, message: 'private doctor data', diagnostic: diagnostic, occurredAt: DateTime.utc(2026, 12, 14, 9, 30)));
+    expect(text, contains('Status: unavailable'));
+    expect(text, contains('Reason: providerUnavailable'));
+    expect(text, contains('Code: provider_unavailable'));
+    expect(text, contains('HTTP status: 503'));
+    expect(text, contains('Request ID: $id'));
+    expect(text, contains('Attempts: 2'));
+    expect(text, contains('Provider HTTP status: 503'));
+    expect(text, contains('Elapsed: 1250 ms'));
+    expect(text, contains('Stage: provider'));
+    expect(text, contains('Time (UTC): 2026-12-14T09:30:00.000Z'));
+    expect(text, isNot(contains('private')));
+    expect(text, isNot(contains('patient')));
+    expect(text, isNot(contains('doctor')));
+    final unsafe = aiDiagnosticFromResponse(999, {'code': 'private-key', 'requestId': 'private doctor', 'attempts': 99, 'providerStatus': 999, 'elapsedMs': -1, 'stage': 'private'}, requestId: id);
+    expect(unsafe.code, isNull);
+    expect(unsafe.httpStatus, isNull);
+    expect(unsafe.requestId, id);
+    expect(unsafe.attempts, isNull);
+    expect(unsafe.providerStatus, isNull);
+    expect(unsafe.elapsedMs, isNull);
+    expect(unsafe.stage, isNull);
+    expect(aiDiagnosticFromResponse(504, 'private upstream HTML').code, 'timeout');
+    expect(aiDiagnosticFromResponse(503, 'private upstream HTML').code, 'service_unavailable');
+    expect(aiDiagnosticFromResponse(0, 'private network detail').code, 'connection');
+    expect(formatAiDiagnostics(const AiReviewResult(status: 'private', diagnostic: AiDiagnostic(code: 'private', requestId: 'private', stage: 'private'))), isNot(contains('private')));
+  });
+
+  test('AI review keeps safe failure diagnostics and generates unique correlation IDs', () async {
+    const id = '11111111-2222-4333-8444-555555555555';
+    final plan = const TravelEngine().generate([CampVisit(doctor: 'Suhail', date: DateTime(2026, 12, 3), city: CampCity.thrissur)]);
+    final validation = const TravelValidator().validate(plan);
+    final failure = FakeAi(reviewError: const TravelAiException(AiUnavailableReason.timeout, diagnostic: AiDiagnostic(code: 'timeout', requestId: id, attempts: 1, providerStatus: 504, stage: 'provider')));
+    final result = await AiReviewService(client: failure, cache: MemoryReviewCache()).review(plan, validation);
+    expect(result.reason, AiUnavailableReason.timeout);
+    expect(result.diagnostic?.requestId, id);
+    expect(result.diagnostic?.attempts, 1);
+    expect(result.diagnostic?.providerStatus, 504);
+    expect(result.diagnostic?.elapsedMs, isNotNull);
+    expect(result.occurredAt, isNotNull);
+    expect(formatAiDiagnostics(result), contains('Request ID: $id'));
+    final signedOut = await AiReviewService(client: FakeAi(available: false), cache: MemoryReviewCache()).review(plan, validation);
+    expect(signedOut.diagnostic?.code, 'sign_in');
+    expect(signedOut.diagnostic?.requestId, isNull);
+    final first = newAiRequestId();
+    final second = newAiRequestId();
+    expect(safeAiRequestId(first), first);
+    expect(safeAiRequestId(second), second);
+    expect(first, isNot(second));
+    expect(first[14], '4');
+    expect('89ab'.contains(first[19]), isTrue);
+  });
+
   test('incorrect AI correction suggestions never modify the deterministic plan', () async {
     final ai = FakeAi(reviewResponse: {'status': 'warning', 'issues': [{'type': 'routing_rule', 'doctorId': 'D001', 'description': 'Move doctor to Dubai', 'suggestedAction': 'Delete campaign', 'severity': 'high'}]});
     final plan = const TravelEngine().generate([CampVisit(doctor: 'Suhail', date: DateTime(2026, 12, 3), city: CampCity.thrissur)]);

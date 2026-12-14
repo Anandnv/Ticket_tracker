@@ -235,19 +235,99 @@ enum AiUnavailableReason {
   };
 }
 
+class AiDiagnostic {
+  const AiDiagnostic({this.code, this.httpStatus, this.requestId, this.attempts, this.providerStatus, this.elapsedMs, this.stage});
+  final String? code;
+  final int? httpStatus;
+  final String? requestId;
+  final int? attempts;
+  final int? providerStatus;
+  final int? elapsedMs;
+  final String? stage;
+}
+
+const _aiDiagnosticCodes = {'auth', 'auth_unavailable', 'not_configured', 'quota', 'timeout', 'provider_auth', 'provider_model', 'provider_request', 'provider_unavailable', 'provider', 'invalid_request', 'invalid_json', 'action', 'method', 'too_large', 'invalid_ai_json', 'invalid_ai_response', 'sign_in', 'connection', 'invalid_response', 'service_unavailable', 'unknown'};
+const _aiDiagnosticStages = {'client', 'auth', 'request', 'config', 'provider', 'response', 'review', 'cache'};
+
+String? safeAiDiagnosticCode(Object? value) => value is String && _aiDiagnosticCodes.contains(value) ? value : null;
+String? safeAiDiagnosticStage(Object? value) => value is String && _aiDiagnosticStages.contains(value) ? value : null;
+String? safeAiRequestId(Object? value) => value is String && RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$').hasMatch(value) ? value.toLowerCase() : null;
+int? _aiDiagnosticInt(Object? value, int min, int max) => value is int && value >= min && value <= max ? value : null;
+
+String? _aiHttpDiagnosticCode(int status) {
+  if (status == 0) return 'connection';
+  if (status == 401 || status == 403) return 'auth';
+  if (status == 408 || status == 504) return 'timeout';
+  if (status == 404 || status >= 500 && status <= 599) return 'service_unavailable';
+  if (status == 429) return 'quota';
+  return null;
+}
+
+String _aiReasonCode(AiUnavailableReason reason) => switch (reason) {
+  AiUnavailableReason.signIn => 'sign_in', AiUnavailableReason.sessionExpired => 'auth', AiUnavailableReason.connection => 'connection',
+  AiUnavailableReason.timeout => 'timeout', AiUnavailableReason.quota => 'quota', AiUnavailableReason.notConfigured => 'not_configured',
+  AiUnavailableReason.serviceUnavailable => 'service_unavailable', AiUnavailableReason.authUnavailable => 'auth_unavailable',
+  AiUnavailableReason.providerAuth => 'provider_auth', AiUnavailableReason.providerModel => 'provider_model', AiUnavailableReason.providerRequest => 'provider_request',
+  AiUnavailableReason.providerUnavailable => 'provider_unavailable', AiUnavailableReason.providerError => 'provider', AiUnavailableReason.invalidRequest => 'invalid_request',
+  AiUnavailableReason.invalidResponse => 'invalid_response', AiUnavailableReason.unknown => 'unknown',
+};
+
+AiDiagnostic aiDiagnosticFromResponse(int status, Object? details, {String? requestId, int? elapsedMs}) {
+  final data = details is Map ? details : const {};
+  final code = safeAiDiagnosticCode(data['code']) ?? _aiHttpDiagnosticCode(status);
+  return AiDiagnostic(code: code, httpStatus: _aiDiagnosticInt(status, 0, 599),
+      requestId: safeAiRequestId(data['requestId']) ?? safeAiRequestId(requestId), attempts: _aiDiagnosticInt(data['attempts'], 0, 2),
+      providerStatus: _aiDiagnosticInt(data['providerStatus'], 100, 599), elapsedMs: _aiDiagnosticInt(data['elapsedMs'], 0, 600000) ?? _aiDiagnosticInt(elapsedMs, 0, 600000),
+      stage: safeAiDiagnosticStage(data['stage']));
+}
+
+AiDiagnostic aiLocalDiagnostic(String code, {String? requestId, int? elapsedMs, String stage = 'client'}) => AiDiagnostic(
+    code: safeAiDiagnosticCode(code), requestId: safeAiRequestId(requestId), elapsedMs: _aiDiagnosticInt(elapsedMs, 0, 600000), stage: safeAiDiagnosticStage(stage));
+
 class TravelAiException implements Exception {
-  const TravelAiException(this.reason);
+  const TravelAiException(this.reason, {this.diagnostic});
   final AiUnavailableReason reason;
+  final AiDiagnostic? diagnostic;
 }
 
 class AiReviewResult {
-  const AiReviewResult({required this.status, this.review, this.cached = false, this.message, this.reason});
+  const AiReviewResult({required this.status, this.review, this.cached = false, this.message, this.reason, this.diagnostic, this.occurredAt});
   final String status; // completed, unavailable
   final AiReview? review;
   final bool cached;
   final String? message;
   final AiUnavailableReason? reason;
+  final AiDiagnostic? diagnostic;
+  final DateTime? occurredAt;
   bool get completed => status == 'completed';
+}
+
+String formatAiDiagnostics(AiReviewResult? result) {
+  final diagnostic = result?.diagnostic;
+  final status = result?.status;
+  final safeStatus = status == 'completed' ? 'completed' : (status == 'unavailable' ? 'unavailable' : 'not requested');
+  final reason = result?.reason?.name;
+  final code = safeAiDiagnosticCode(diagnostic?.code);
+  final httpStatus = _aiDiagnosticInt(diagnostic?.httpStatus, 0, 599);
+  final requestId = safeAiRequestId(diagnostic?.requestId);
+  final attempts = _aiDiagnosticInt(diagnostic?.attempts, 0, 2);
+  final providerStatus = _aiDiagnosticInt(diagnostic?.providerStatus, 100, 599);
+  final elapsedMs = _aiDiagnosticInt(diagnostic?.elapsedMs, 0, 600000);
+  final stage = safeAiDiagnosticStage(diagnostic?.stage);
+  final occurredAt = result?.occurredAt?.toUtc().toIso8601String();
+  return [
+    'AI diagnostics',
+    'Status: $safeStatus',
+    if (reason != null) 'Reason: $reason',
+    if (code != null) 'Code: $code',
+    if (httpStatus != null) 'HTTP status: $httpStatus',
+    if (requestId != null) 'Request ID: $requestId',
+    if (attempts != null) 'Attempts: $attempts',
+    if (providerStatus != null) 'Provider HTTP status: $providerStatus',
+    if (elapsedMs != null) 'Elapsed: $elapsedMs ms',
+    if (stage != null) 'Stage: $stage',
+    if (occurredAt != null) 'Time (UTC): $occurredAt',
+  ].join('\n');
 }
 
 class AiReviewService {
@@ -266,15 +346,16 @@ class AiReviewService {
   }
 
   Future<AiReviewResult> _review(String key, TravelPlan plan, TravelValidation validation, {required bool forceRefresh}) async {
+    final stopwatch = Stopwatch()..start();
     if (!forceRefresh) {
       try {
         final cached = await cache.get(key);
         if (cached != null && (!validation.hasErrors || cached.issues.isNotEmpty)) {
-          return AiReviewResult(status: 'completed', review: cached, cached: true);
+          return AiReviewResult(status: 'completed', review: cached, cached: true, occurredAt: DateTime.now(), diagnostic: AiDiagnostic(stage: 'cache', elapsedMs: stopwatch.elapsedMilliseconds));
         }
       } catch (_) { /* Cache failure must not block AI or deterministic routing. */ }
     }
-    if (client == null || !client!.isAvailable) return const AiReviewResult(status: 'unavailable', reason: AiUnavailableReason.signIn, message: 'Sign in to enable AI review.');
+    if (client == null || !client!.isAvailable) return AiReviewResult(status: 'unavailable', reason: AiUnavailableReason.signIn, message: 'Sign in to enable AI review.', occurredAt: DateTime.now(), diagnostic: aiLocalDiagnostic('sign_in', elapsedMs: stopwatch.elapsedMilliseconds));
     try {
       final payload = anonymizedReviewPayload(plan, validation);
       final result = AiReview.parse(await client!.review(payload));
@@ -293,13 +374,14 @@ class AiReviewService {
       if (!validation.hasErrors || safe.issues.isNotEmpty) {
         try { await cache.put(key, safe); } catch (_) { /* The successful response is still valid without cache. */ }
       }
-      return AiReviewResult(status: 'completed', review: safe);
+      return AiReviewResult(status: 'completed', review: safe, occurredAt: DateTime.now(), diagnostic: AiDiagnostic(stage: 'review', elapsedMs: stopwatch.elapsedMilliseconds));
     } on TravelAiException catch (error) {
-      return AiReviewResult(status: 'unavailable', reason: error.reason, message: error.reason.message);
+      final diagnostic = error.diagnostic;
+      return AiReviewResult(status: 'unavailable', reason: error.reason, message: error.reason.message, occurredAt: DateTime.now(), diagnostic: AiDiagnostic(code: diagnostic?.code ?? _aiReasonCode(error.reason), httpStatus: diagnostic?.httpStatus, requestId: diagnostic?.requestId, attempts: diagnostic?.attempts, providerStatus: diagnostic?.providerStatus, elapsedMs: diagnostic?.elapsedMs ?? stopwatch.elapsedMilliseconds, stage: diagnostic?.stage ?? 'review'));
     } on FormatException {
-      return AiReviewResult(status: 'unavailable', reason: AiUnavailableReason.invalidResponse, message: AiUnavailableReason.invalidResponse.message);
+      return AiReviewResult(status: 'unavailable', reason: AiUnavailableReason.invalidResponse, message: AiUnavailableReason.invalidResponse.message, occurredAt: DateTime.now(), diagnostic: aiLocalDiagnostic('invalid_response', elapsedMs: stopwatch.elapsedMilliseconds, stage: 'response'));
     } catch (_) {
-      return const AiReviewResult(status: 'unavailable', reason: AiUnavailableReason.unknown, message: 'AI review currently unavailable.');
+      return AiReviewResult(status: 'unavailable', reason: AiUnavailableReason.unknown, message: 'AI review currently unavailable.', occurredAt: DateTime.now(), diagnostic: aiLocalDiagnostic('unknown', elapsedMs: stopwatch.elapsedMilliseconds, stage: 'review'));
     }
   }
 }

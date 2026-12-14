@@ -1,7 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { handleRequest } from './index.ts';
+import { handleRequest as gateway } from './index.ts';
 
+const handleRequest = (request, options = {}) => gateway(request, { logger: { info() {}, warn() {} }, ...options });
+const failure = async (response, code, extra = {}) => {
+  const data = await response.json();
+  assert.equal(data.error, 'AI review currently unavailable.');
+  assert.equal(data.code, code);
+  assert.match(data.requestId, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+  assert.equal(response.headers.get('x-ai-request-id'), data.requestId);
+  assert.equal(typeof data.elapsedMs, 'number');
+  assert.equal(typeof data.attempts, 'number');
+  for (const [key, value] of Object.entries(extra)) assert.equal(data[key], value);
+  return data;
+};
 const env = { get: (key) => key === 'GEMINI_API_KEY' ? 'test-only' : undefined };
 const request = (body, authorization = 'Bearer test') => new Request('https://example.test/functions/v1/travel-ai', { method: 'POST', headers: { authorization, 'content-type': 'application/json' }, body: JSON.stringify(body) });
 const provider = (output, status = 200, kind = 'gemini') => async () => {
@@ -108,7 +120,7 @@ test('provider errors distinguish invalid keys, unavailable models and outages s
     const fetcher = async () => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
     const response = await handleRequest(request(review), { env, fetcher, retryDelayMs: 0 });
     assert.equal(response.status, 503);
-    assert.deepEqual(await response.json(), { error: 'AI review currently unavailable.', code });
+    await failure(response, code, { attempts: [500].includes(status) ? 2 : 1, providerStatus: status, stage: 'provider' });
   }
 });
 
@@ -116,7 +128,7 @@ test('provider timeout is distinguishable from invalid output', async () => {
   const fetcher = async () => { throw new DOMException('private upstream detail', 'AbortError'); };
   const response = await handleRequest(request(review), { env, fetcher });
   assert.equal(response.status, 504);
-  assert.deepEqual(await response.json(), { error: 'AI review currently unavailable.', code: 'timeout' });
+  await failure(response, 'timeout', { attempts: 1, stage: 'provider' });
 });
 
 test('transient provider errors retry once and then succeed', async () => {
@@ -137,7 +149,7 @@ test('persistent provider errors stop after one retry and quota is not retried',
     const fetcher = async () => { calls++; return provider({}, status)(); };
     const response = await handleRequest(request(review), { env, fetcher, retryDelayMs: 0 });
     assert.equal(response.status, expectedStatus);
-    assert.deepEqual(await response.json(), { error: 'AI review currently unavailable.', code });
+    await failure(response, code, { attempts: expectedCalls, providerStatus: status, stage: 'provider' });
     assert.equal(calls, expectedCalls);
   }
 });
@@ -154,7 +166,7 @@ test('network errors retry once and do not expose upstream details', async () =>
   assert.equal(calls, 2);
   const failed = await handleRequest(request(review), { env, retryDelayMs: 0, fetcher: async () => { throw new TypeError('private network detail'); } });
   assert.equal(failed.status, 503);
-  assert.deepEqual(await failed.json(), { error: 'AI review currently unavailable.', code: 'provider_unavailable' });
+  await failure(failed, 'provider_unavailable', { attempts: 2, stage: 'provider' });
 });
 
 test('the provider deadline aborts a slow request without retrying it', async () => {
@@ -165,7 +177,7 @@ test('the provider deadline aborts a slow request without retrying it', async ()
   };
   const response = await handleRequest(request(review), { env, fetcher, providerTimeoutMs: 10, retryDelayMs: 0 });
   assert.equal(response.status, 504);
-  assert.deepEqual(await response.json(), { error: 'AI review currently unavailable.', code: 'timeout' });
+  await failure(response, 'timeout', { attempts: 1, stage: 'provider' });
   assert.equal(calls, 1);
 });
 
@@ -228,6 +240,39 @@ test('Gemini blocked or empty candidates are safely unavailable', async () => {
     assert.equal(response.status, 502);
     assert.equal((await response.json()).code, 'invalid_ai_response');
   }
+});
+
+test('safe logs correlate to the client request ID and never contain secrets or plan data', async () => {
+  const id = '11111111-2222-4333-8444-555555555555';
+  const entries = [];
+  const logger = { info: (message) => entries.push(['info', JSON.parse(message)]), warn: (message) => entries.push(['warn', JSON.parse(message)]) };
+  const withId = new Request('https://example.test/functions/v1/travel-ai', { method: 'POST', headers: { authorization: 'Bearer private-token', 'content-type': 'application/json', 'x-ai-request-id': id }, body: JSON.stringify({ ...understand, text: 'private schedule example' }) });
+  const failed = await handleRequest(withId, { env, logger, retryDelayMs: 0, fetcher: async () => new Response('private upstream key and schedule', { status: 503 }) });
+  assert.equal(failed.status, 503);
+  const data = await failure(failed, 'provider_unavailable', { requestId: id, attempts: 2, providerStatus: 503, stage: 'provider' });
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0][0], 'warn');
+  assert.deepEqual(entries[0][1], { event: 'travel_ai', requestId: id, action: 'understand', status: 503, code: 'provider_unavailable', stage: 'provider', attempts: 2, providerStatus: 503, elapsedMs: data.elapsedMs });
+  const logs = JSON.stringify(entries);
+  for (const secret of ['private-token', 'private upstream', 'private schedule', 'test-only']) assert.ok(!logs.includes(secret));
+  assert.ok(!JSON.stringify(data).includes('private'));
+  const successful = await handleRequest(request(review), { env, logger, fetcher: provider({ status: 'passed', issues: [] }) });
+  assert.equal(successful.status, 200);
+  assert.deepEqual(await successful.json(), { status: 'passed', issues: [] });
+  assert.equal(entries[1][0], 'info');
+  assert.equal(entries[1][1].requestId, successful.headers.get('x-ai-request-id'));
+  assert.equal(entries[1][1].providerStatus, 200);
+});
+
+test('invalid request IDs are not echoed and CORS allows the safe correlation header', async () => {
+  const bad = new Request('https://example.test/functions/v1/travel-ai', { method: 'POST', headers: { authorization: 'Bearer test', 'x-ai-request-id': 'private-bad-id' }, body: JSON.stringify(review) });
+  const response = await handleRequest(bad, { env: { get: () => undefined } });
+  const data = await failure(response, 'not_configured', { attempts: 0, stage: 'config' });
+  assert.notEqual(data.requestId, 'private-bad-id');
+  const preflight = await handleRequest(new Request('https://example.test/functions/v1/travel-ai', { method: 'OPTIONS' }));
+  assert.equal(preflight.status, 204);
+  assert.ok(preflight.headers.get('access-control-allow-headers').includes('x-ai-request-id'));
+  assert.ok(preflight.headers.get('access-control-expose-headers').includes('x-ai-request-id'));
 });
 
 test('configured auth is verified and rejected when the session is invalid', async () => {

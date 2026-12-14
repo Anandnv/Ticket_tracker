@@ -18,6 +18,7 @@ The deterministic planner remains the source of truth. AI is optional and adviso
 - **Apply Verified Corrections** regenerates only deterministic routing, grouping, order and duplicate corrections; it never applies AI suggestions or edits confirmed campaign dates, doctor assignments or identities.
 - **Regenerate** reruns deterministic routing and validation.
 - **Copy All Routes** copies grouped routes, dates and doctor names only. It never includes validation or AI messages.
+- **Copy AI diagnostics** appears after an AI attempt on the Travel plan screen. It copies only the status, safe error code, HTTP status if available, request ID, retry count, provider HTTP status if available, elapsed time, stage and UTC time. It never copies keys, tokens, raw errors, doctor names or plan contents.
 - **More actions → Manage confirmed mappings** adds, edits or removes persistent location and doctor aliases. Cloud writes require an authenticated staff session; local mappings remain available offline.
 
 ## Supabase setup
@@ -43,6 +44,8 @@ If AI is unavailable, times out, returns invalid JSON, or is over quota, determi
 > Travel plan generated successfully. Automatic validation completed. AI review currently unavailable.
 
 AI review requires a signed-in staff session. If it says **Sign in to enable AI review**, use **Sign in** on the dashboard or **Overview → Cloud sync**, then retry **Verify with AI**. The app retries automatically after sign-in when automatic review is enabled. For a timeout or temporary Gemini outage, wait about a minute before manually retrying; automatic validation still works. Other safe diagnostics distinguish quota, timeout, key access, model availability and service errors without exposing provider keys or response bodies. Successful automatic reviews are cached locally and, when authenticated, in the shared workspace cache. Navigation, filters, copying and unchanged plans do not trigger a new provider call; tapping **Verify with AI** explicitly requests a fresh review. A known scheduling conflict is included in the AI review instructions. An empty AI response for a plan with automatic errors is shown as a warning, not a pass; it is not cached and is never presented as an automatic validation result. Confirmed mappings are persisted locally and synchronized when the authenticated session is available; pending offline writes and deletions are retried.
+
+If a failure persists, tap **Verify with AI** once, then **Copy AI diagnostics** and share the copied text. A Supabase project owner can also open **Edge Functions → travel-ai → Logs** and look for the copied request ID or the time of the attempt. The gateway logs only fixed fields (request ID, action, status, safe code, stage, attempts, provider status and elapsed time); it never logs keys, tokens, plan contents or raw provider messages. A failure before the function runs, such as a platform or network error, may not appear in function logs. The connected Supabase tools do not provide a log-reading endpoint.
 
 ## Tests
 

@@ -59,7 +59,7 @@ class TravelPlanPanel extends StatelessWidget {
   const TravelPlanPanel({super.key, required this.plan, required this.validation, required this.doctors,
     required this.aiBusy, required this.autoReview, required this.onGenerate, required this.onVerify,
     required this.onIssues, required this.onCorrections, required this.onRegenerate, required this.onCopy,
-    required this.onAutoReview, this.aiResult, this.onSignIn});
+    required this.onAutoReview, this.aiResult, this.onSignIn, this.onCopyDiagnostics});
   final TravelPlan plan;
   final TravelValidation validation;
   final List<DoctorRecord> doctors;
@@ -74,6 +74,7 @@ class TravelPlanPanel extends StatelessWidget {
   final VoidCallback onCopy;
   final ValueChanged<bool> onAutoReview;
   final VoidCallback? onSignIn;
+  final VoidCallback? onCopyDiagnostics;
 
   @override
   Widget build(BuildContext context) {
@@ -109,6 +110,8 @@ class TravelPlanPanel extends StatelessWidget {
           FilledButton.icon(onPressed: onGenerate, icon: const Icon(Icons.route_outlined), label: const Text('Generate Travel Plan')),
           OutlinedButton.icon(onPressed: aiBusy ? null : onVerify, icon: const Icon(Icons.auto_awesome), label: const Text('Verify with AI')),
           OutlinedButton.icon(onPressed: onIssues, icon: const Icon(Icons.rule_folder_outlined), label: const Text('Review Issues')),
+          if (onCopyDiagnostics != null && aiResult != null && !aiBusy)
+            OutlinedButton.icon(onPressed: onCopyDiagnostics, icon: const Icon(Icons.bug_report_outlined), label: const Text('Copy AI diagnostics')),
           OutlinedButton.icon(onPressed: onCorrections, icon: const Icon(Icons.build_circle_outlined), label: const Text('Apply Verified Corrections')),
           OutlinedButton.icon(onPressed: onRegenerate, icon: const Icon(Icons.refresh), label: const Text('Regenerate')),
           OutlinedButton.icon(onPressed: onCopy, icon: const Icon(Icons.copy_all_outlined), label: const Text('Copy All Routes')),

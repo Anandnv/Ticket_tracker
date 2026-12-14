@@ -1770,9 +1770,15 @@ class _TravelHomeState extends State<TravelHome> {
   Widget _generatedPlan() => TravelPlanPanel(
     plan: _travelPlan, validation: _travelValidation, doctors: _doctors, aiBusy: _aiBusy, aiResult: _aiResult, autoReview: _autoAiReview,
     onGenerate: _generateTravelPlan, onVerify: () => _verifyWithAi(manual: true), onIssues: _reviewIssues, onCorrections: _applyCorrections,
-    onRegenerate: _regenerateTravelPlan, onCopy: _copyAllRoutes,
+    onRegenerate: _regenerateTravelPlan, onCopy: _copyAllRoutes, onCopyDiagnostics: _copyAiDiagnostics,
     onAutoReview: (value) => setState(() => _autoAiReview = value), onSignIn: _signInDialog,
   );
+
+  Future<void> _copyAiDiagnostics() async {
+    await Clipboard.setData(ClipboardData(text: formatAiDiagnostics(_aiResult)));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('AI diagnostics copied. No keys or plan details are included.')));
+  }
 
   Future<void> _copyAllRoutes() async {
     await Clipboard.setData(ClipboardData(text: formatTravelRoutes(_travelPlan, _doctors)));
