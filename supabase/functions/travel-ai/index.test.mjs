@@ -94,6 +94,31 @@ test('provider failure is unavailable and never exposes provider details', async
   assert.equal((await response.json()).code, 'quota');
 });
 
+test('provider errors distinguish invalid keys, unavailable models and outages safely', async () => {
+  const cases = [
+    [400, { error: { message: 'API key not valid. Private upstream details.' } }, 'provider_auth'],
+    [400, { error: { details: [{ reason: 'API_KEY_INVALID' }] } }, 'provider_auth'],
+    [400, { error: { message: 'Invalid request fields.' } }, 'provider_request'],
+    [401, { error: { message: 'private' } }, 'provider_auth'],
+    [403, { error: { message: 'private' } }, 'provider_auth'],
+    [404, { error: { message: 'private' } }, 'provider_model'],
+    [500, { error: { message: 'private' } }, 'provider_unavailable'],
+  ];
+  for (const [status, body, code] of cases) {
+    const fetcher = async () => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    const response = await handleRequest(request(review), { env, fetcher });
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), { error: 'AI review currently unavailable.', code });
+  }
+});
+
+test('provider timeout is distinguishable from invalid output', async () => {
+  const fetcher = async () => { throw new DOMException('private upstream detail', 'AbortError'); };
+  const response = await handleRequest(request(review), { env, fetcher });
+  assert.equal(response.status, 504);
+  assert.deepEqual(await response.json(), { error: 'AI review currently unavailable.', code: 'timeout' });
+});
+
 test('review accepts only anonymized doctor IDs and structured issues', async () => {
   const response = await handleRequest(request(review), { env, fetcher: provider({ status: 'warning', issues: [{ type: 'missing_connection', doctorId: 'D999', date: '2026-12-10', description: 'Check', suggestedAction: 'Review', severity: 'high' }] }) });
   assert.equal(response.status, 200);

@@ -37,7 +37,7 @@ class TravelPlanPanel extends StatelessWidget {
   const TravelPlanPanel({super.key, required this.plan, required this.validation, required this.doctors,
     required this.aiBusy, required this.autoReview, required this.onGenerate, required this.onVerify,
     required this.onIssues, required this.onCorrections, required this.onRegenerate, required this.onCopy,
-    required this.onAutoReview, this.aiResult});
+    required this.onAutoReview, this.aiResult, this.onSignIn});
   final TravelPlan plan;
   final TravelValidation validation;
   final List<DoctorRecord> doctors;
@@ -51,6 +51,7 @@ class TravelPlanPanel extends StatelessWidget {
   final VoidCallback onRegenerate;
   final VoidCallback onCopy;
   final ValueChanged<bool> onAutoReview;
+  final VoidCallback? onSignIn;
 
   @override
   Widget build(BuildContext context) {
@@ -71,10 +72,14 @@ class TravelPlanPanel extends StatelessWidget {
         const SizedBox(height: 4),
         Text('AI Review: $aiStatus', style: TextStyle(color: aiColor, fontWeight: FontWeight.w600)),
         if (validation.passed && aiResult?.status == 'unavailable') const Padding(padding: EdgeInsets.only(top: 8), child: Text('Travel plan generated successfully. Automatic validation completed. AI review currently unavailable.', style: TextStyle(fontSize: 12))),
+        if (aiResult?.status == 'unavailable' && aiResult?.reason != null && aiResult!.reason != AiUnavailableReason.unknown)
+          Padding(padding: const EdgeInsets.only(top: 6), child: Text(aiResult!.reason!.message, style: const TextStyle(fontSize: 12))),
         if (aiResult?.completed == true && (aiResult?.review?.issues.isNotEmpty ?? false)) Padding(padding: const EdgeInsets.only(top: 8), child: Text('${aiResult!.review!.issues.length} AI suggestion(s) — review only; no campaign records were changed.', style: const TextStyle(fontSize: 12))),
         const SizedBox(height: 10),
         SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Automatic AI review for new or changed plans'), value: autoReview, onChanged: onAutoReview),
         Wrap(spacing: 8, runSpacing: 8, children: [
+          if (onSignIn != null && (aiResult?.reason == AiUnavailableReason.signIn || aiResult?.reason == AiUnavailableReason.sessionExpired))
+            OutlinedButton.icon(onPressed: onSignIn, icon: const Icon(Icons.login), label: const Text('Sign in')),
           FilledButton.icon(onPressed: onGenerate, icon: const Icon(Icons.route_outlined), label: const Text('Generate Travel Plan')),
           OutlinedButton.icon(onPressed: aiBusy ? null : onVerify, icon: const Icon(Icons.auto_awesome), label: const Text('Verify with AI')),
           OutlinedButton.icon(onPressed: onIssues, icon: const Icon(Icons.rule_folder_outlined), label: const Text('Review Issues')),

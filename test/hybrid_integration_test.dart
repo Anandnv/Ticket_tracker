@@ -13,11 +13,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'helpers/widget_helpers.dart';
 
 class _Ai implements TravelAiClient {
-  _Ai({this.fail = false});
+  _Ai({this.fail = false, this.available = true});
   final bool fail;
+  bool available;
   int reviews = 0;
   @override
-  bool get isAvailable => true;
+  bool get isAvailable => available;
   @override
   Future<Object?> understand(Map<String, dynamic> payload) async => {'campaigns': [], 'warnings': []};
   @override
@@ -132,6 +133,15 @@ void main() {
     expect(find.text('Travel plan generated successfully. Automatic validation completed. AI review currently unavailable.'), findsOneWidget);
   });
 
+  testWidgets('dashboard shows a safe quota reason without replacing validation', (tester) async {
+    final plan = const TravelEngine().generate([CampVisit(doctor: 'Suhail', date: DateTime(2026, 12, 3), city: CampCity.thrissur)]);
+    final validation = const TravelValidator().validate(plan);
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: TravelPlanPanel(plan: plan, validation: validation, doctors: defaultDoctors,
+      aiBusy: false, autoReview: true, aiResult: const AiReviewResult(status: 'unavailable', reason: AiUnavailableReason.quota), onGenerate: () {}, onVerify: () {}, onIssues: () {}, onCorrections: () {}, onRegenerate: () {}, onCopy: () {}, onAutoReview: (_) {}))));
+    expect(find.text('Automatic Validation: PASSED'), findsOneWidget);
+    expect(find.text(AiUnavailableReason.quota.message), findsOneWidget);
+  });
+
   testWidgets('a provider failure shows the unavailable fallback after validation', (tester) async {
     final ai = _Ai(fail: true);
     await AppStorage().save(AppState(visits: [CampVisit(doctor: 'Suhail', date: DateTime(2026, 12, 3), city: CampCity.thrissur)], booked: const {}, dateOverrides: const {}));
@@ -142,6 +152,24 @@ void main() {
     expect(ai.reviews, 1);
     expect(find.text('Automatic Validation: PASSED'), findsOneWidget);
     expect(find.text('Travel plan generated successfully. Automatic validation completed. AI review currently unavailable.'), findsOneWidget);
+  });
+
+  testWidgets('signed-out AI explains sign-in and can be retried when available', (tester) async {
+    final ai = _Ai(available: false);
+    await AppStorage().save(AppState(visits: [CampVisit(doctor: 'Suhail', date: DateTime(2026, 12, 3), city: CampCity.thrissur)], booked: const {}, dateOverrides: const {}));
+    await tester.pumpWidget(KarunyaTravelApp(aiClient: ai, reviewCache: MemoryReviewCache()));
+    await tester.pumpAndSettle();
+    await tester.tap(overviewButton('Generate Travel Plan'));
+    await tester.pumpAndSettle();
+    expect(ai.reviews, 0);
+    expect(find.text('Sign in to enable AI review.'), findsOneWidget);
+    expect(find.descendant(of: find.byType(TravelPlanPanel), matching: find.text('Sign in')), findsOneWidget);
+    ai.available = true;
+    await tester.tap(find.text('Verify with AI'));
+    await tester.pumpAndSettle();
+    expect(ai.reviews, 1);
+    expect(find.text('AI Review: COMPLETED (passed)'), findsOneWidget);
+    expect(find.text('Sign in to enable AI review.'), findsNothing);
   });
 
   testWidgets('a fresh empty plan does not request AI', (tester) async {

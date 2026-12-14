@@ -42,7 +42,7 @@ If AI is unavailable, times out, returns invalid JSON, or is over quota, determi
 
 > Travel plan generated successfully. Automatic validation completed. AI review currently unavailable.
 
-Successful reviews are cached locally and, when authenticated, in the shared workspace cache. Navigation, filters, copying and unchanged plans do not trigger a new provider call. Confirmed mappings are persisted locally and synchronized when the authenticated session is available; pending offline writes and deletions are retried.
+AI review requires a signed-in staff session. If it says **Sign in to enable AI review**, use **Sign in** on the dashboard or **Overview → Cloud sync**, then retry **Verify with AI**. The app retries automatically after sign-in when automatic review is enabled. Other safe diagnostics distinguish quota, timeout, key access, model availability and service errors without exposing provider keys or response bodies. Successful reviews are cached locally and, when authenticated, in the shared workspace cache. Navigation, filters, copying and unchanged plans do not trigger a new provider call. Confirmed mappings are persisted locally and synchronized when the authenticated session is available; pending offline writes and deletions are retried.
 
 ## Tests
 

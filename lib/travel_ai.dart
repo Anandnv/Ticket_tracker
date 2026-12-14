@@ -210,12 +210,43 @@ class PreferencesReviewCache implements AiReviewCache {
   }
 }
 
+enum AiUnavailableReason {
+  signIn, sessionExpired, connection, timeout, quota, notConfigured, serviceUnavailable,
+  authUnavailable, providerAuth, providerModel, providerRequest, providerUnavailable, providerError,
+  invalidRequest, invalidResponse, unknown;
+
+  String get message => switch (this) {
+    signIn => 'Sign in to enable AI review.',
+    sessionExpired => 'Your session expired. Sign in again, then tap Verify with AI.',
+    connection => 'Could not reach the AI service. Check your internet connection and tap Verify with AI to retry.',
+    timeout => 'The AI service timed out. Tap Verify with AI to retry.',
+    quota => 'The Gemini free quota was reached. Try again later; automatic validation still works.',
+    notConfigured => 'AI is not configured in Supabase. Check the Gemini key in Edge Function secrets.',
+    serviceUnavailable => 'The AI service is temporarily unavailable. Tap Verify with AI to retry.',
+    authUnavailable => 'The AI service could not verify your session. Try again shortly.',
+    providerAuth => 'Gemini rejected access. Check the Gemini API key and API access in Google AI Studio.',
+    providerModel => 'The configured Gemini model is unavailable. Check the model setting in Supabase.',
+    providerRequest => 'Gemini rejected this request. Check the model configuration or try again.',
+    providerUnavailable => 'Gemini is temporarily unavailable. Tap Verify with AI to retry.',
+    providerError => 'Gemini could not complete the review. Check the Gemini key, model and free quota, or tap Verify with AI to retry.',
+    invalidRequest => 'The AI service could not read this plan. Automatic validation still works; try regenerating.',
+    invalidResponse => 'Gemini returned an unreadable response. Tap Verify with AI to retry.',
+    unknown => 'AI review currently unavailable.',
+  };
+}
+
+class TravelAiException implements Exception {
+  const TravelAiException(this.reason);
+  final AiUnavailableReason reason;
+}
+
 class AiReviewResult {
-  const AiReviewResult({required this.status, this.review, this.cached = false, this.message});
+  const AiReviewResult({required this.status, this.review, this.cached = false, this.message, this.reason});
   final String status; // completed, unavailable
   final AiReview? review;
   final bool cached;
   final String? message;
+  final AiUnavailableReason? reason;
   bool get completed => status == 'completed';
 }
 
@@ -239,7 +270,7 @@ class AiReviewService {
       final cached = await cache.get(key);
       if (cached != null) return AiReviewResult(status: 'completed', review: cached, cached: true);
     } catch (_) { /* Cache failure must not block AI or deterministic routing. */ }
-    if (client == null || !client!.isAvailable) return const AiReviewResult(status: 'unavailable', message: 'Sign in to enable AI review.');
+    if (client == null || !client!.isAvailable) return const AiReviewResult(status: 'unavailable', reason: AiUnavailableReason.signIn, message: 'Sign in to enable AI review.');
     try {
       final payload = anonymizedReviewPayload(plan, validation);
       final result = AiReview.parse(await client!.review(payload));
@@ -253,8 +284,12 @@ class AiReviewService {
       final safe = AiReview(status: issues.isNotEmpty && result.status == 'passed' ? 'warning' : (issues.isEmpty && result.status == 'error' ? 'warning' : result.status), issues: issues);
       try { await cache.put(key, safe); } catch (_) { /* The successful response is still valid without cache. */ }
       return AiReviewResult(status: 'completed', review: safe);
+    } on TravelAiException catch (error) {
+      return AiReviewResult(status: 'unavailable', reason: error.reason, message: error.reason.message);
+    } on FormatException {
+      return AiReviewResult(status: 'unavailable', reason: AiUnavailableReason.invalidResponse, message: AiUnavailableReason.invalidResponse.message);
     } catch (_) {
-      return const AiReviewResult(status: 'unavailable', message: 'AI review currently unavailable.');
+      return const AiReviewResult(status: 'unavailable', reason: AiUnavailableReason.unknown, message: 'AI review currently unavailable.');
     }
   }
 }

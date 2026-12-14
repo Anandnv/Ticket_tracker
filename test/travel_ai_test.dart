@@ -3,19 +3,22 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:karunya_camp_travel/models.dart';
 import 'package:karunya_camp_travel/travel_ai.dart';
+import 'package:karunya_camp_travel/travel_ai_supabase.dart';
 import 'package:karunya_camp_travel/travel_engine.dart';
 import 'package:karunya_camp_travel/travel_resolution.dart';
 import 'package:karunya_camp_travel/travel_validation.dart';
 
 class FakeAi implements TravelAiClient {
-  FakeAi({this.understanding, this.reviewResponse, this.fail = false});
+  FakeAi({this.understanding, this.reviewResponse, this.fail = false, this.available = true, this.reviewError});
   Object? understanding;
   Object? reviewResponse;
   bool fail;
+  bool available;
+  Object? reviewError;
   int understandCalls = 0;
   int reviewCalls = 0;
   @override
-  bool get isAvailable => true;
+  bool get isAvailable => available;
   @override
   Future<Object?> understand(Map<String, dynamic> payload) async {
     understandCalls++;
@@ -26,6 +29,7 @@ class FakeAi implements TravelAiClient {
   Future<Object?> review(Map<String, dynamic> payload) async {
     reviewCalls++;
     if (fail) throw StateError('offline');
+    if (reviewError != null) throw reviewError!;
     return reviewResponse ?? {'status': 'passed', 'issues': []};
   }
 }
@@ -125,7 +129,30 @@ void main() {
     final offline = AiReviewService(client: FakeAi(fail: true), cache: MemoryReviewCache());
     expect((await offline.review(plan, validation)).status, 'unavailable');
     final invalid = AiReviewService(client: FakeAi(reviewResponse: 'not-json'), cache: MemoryReviewCache());
-    expect((await invalid.review(plan, validation)).status, 'unavailable');
+    final invalidResult = await invalid.review(plan, validation);
+    expect(invalidResult.status, 'unavailable');
+    expect(invalidResult.reason, AiUnavailableReason.invalidResponse);
+  });
+
+  test('AI explains sign-in and safe gateway errors without exposing raw details', () async {
+    final plan = const TravelEngine().generate([CampVisit(doctor: 'Suhail', date: DateTime(2026, 12, 3), city: CampCity.thrissur)]);
+    final validation = const TravelValidator().validate(plan);
+    final signedOut = FakeAi(available: false);
+    final result = await AiReviewService(client: signedOut, cache: MemoryReviewCache()).review(plan, validation);
+    expect(result.reason, AiUnavailableReason.signIn);
+    expect(result.message, 'Sign in to enable AI review.');
+    expect(signedOut.reviewCalls, 0);
+    final quota = await AiReviewService(client: FakeAi(reviewError: const TravelAiException(AiUnavailableReason.quota)), cache: MemoryReviewCache()).review(plan, validation);
+    expect(quota.reason, AiUnavailableReason.quota);
+    expect(quota.message, contains('free quota'));
+    expect(aiFailureFromResponse(503, {'code': 'provider_auth', 'error': 'private upstream key'}), AiUnavailableReason.providerAuth);
+    expect(aiFailureFromResponse(503, {'code': 'provider_model'}), AiUnavailableReason.providerModel);
+    expect(aiFailureFromResponse(503, {'code': 'provider'}), AiUnavailableReason.providerError);
+    expect(aiFailureFromResponse(503, {'code': 'not_configured'}), AiUnavailableReason.notConfigured);
+    expect(aiFailureFromResponse(504, {'code': 'timeout'}), AiUnavailableReason.timeout);
+    expect(aiFailureFromResponse(401, {'message': 'Invalid JWT'}), AiUnavailableReason.sessionExpired);
+    expect(aiFailureFromResponse(0, 'private network detail'), AiUnavailableReason.connection);
+    expect(AiUnavailableReason.providerAuth.message, isNot(contains('private')));
   });
 
   test('incorrect AI correction suggestions never modify the deterministic plan', () async {

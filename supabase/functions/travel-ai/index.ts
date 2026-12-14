@@ -67,6 +67,26 @@ function providerContent(provider: Provider, envelope: unknown): string {
 
 function json(data: unknown, status = 200) { return new Response(JSON.stringify(data), { status, headers: { ...CORS, 'Content-Type': 'application/json' } }); }
 function fail(status: number, code: string) { return json({ error: 'AI review currently unavailable.', code }, status); }
+async function providerFailure(response: Response): Promise<string> {
+  if (response.status === 429) return 'quota';
+  if (response.status === 401 || response.status === 403) return 'provider_auth';
+  if (response.status === 404) return 'provider_model';
+  if (response.status === 400) {
+    try {
+      const data = object(await response.json());
+      const error = object(data.error);
+      const details = Array.isArray(error.details) ? error.details : [];
+      const reason = details.some((entry) => {
+        if (!entry || typeof entry !== 'object') return false;
+        return String((entry as Record<string, unknown>).reason ?? '').toUpperCase() === 'API_KEY_INVALID';
+      });
+      if (reason || /api[_ ]key[_ ]invalid|invalid[_ ]api[_ ]key|api key not valid|incorrect api key/i.test(String(error.message ?? ''))) return 'provider_auth';
+    } catch { /* The upstream body is never returned to the client. */ }
+    return 'provider_request';
+  }
+  if (response.status >= 500) return 'provider_unavailable';
+  return 'provider';
+}
 function object(value: unknown): Record<string, unknown> { if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('object'); return value as Record<string, unknown>; }
 function keys(value: Record<string, unknown>, allowed: string[], required: string[]) {
   if (Object.keys(value).some((k) => !allowed.includes(k)) || required.some((k) => !(k in value))) throw new Error('schema');
@@ -207,13 +227,14 @@ export async function handleRequest(request: Request, options: Options = {}): Pr
   try {
     const outgoing = providerRequest(provider, system, payload);
     const response = await fetcher(provider.endpoint, { method: 'POST', headers: outgoing.headers, body: outgoing.body, signal: controller.signal });
-    if (!response.ok) return fail(503, response.status === 429 ? 'quota' : 'provider');
+    if (!response.ok) return fail(503, await providerFailure(response));
     const content = providerContent(provider, await response.json());
     let parsed: unknown; try { parsed = JSON.parse(content); } catch { return fail(502, 'invalid_ai_json'); }
     if (action === 'understand') return json(understandResponse(parsed, (payload as ReturnType<typeof understandRequest>).doctors));
     return json(reviewResponse(parsed, new Set((payload as ReturnType<typeof reviewRequest>).doctorIds)));
   } catch (error) {
-    return fail(error instanceof Error && error.name === 'AbortError' ? 504 : 502, 'invalid_ai_response');
+    if (error instanceof Error && error.name === 'AbortError') return fail(504, 'timeout');
+    return fail(502, 'invalid_ai_response');
   } finally { clearTimeout(timer); }
 }
 

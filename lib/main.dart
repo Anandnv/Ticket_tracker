@@ -203,7 +203,7 @@ class _TravelHomeState extends State<TravelHome> {
   }
 
   Future<void> _verifyWithAi({bool manual = false}) async {
-    if (_aiBusy || _visits.isEmpty || (manual && _aiResult != null && (_aiResult!.completed || !_aiClient.isAvailable))) return;
+    if (_aiBusy || _visits.isEmpty || (manual && _aiResult?.completed == true)) return;
     setState(() => _aiBusy = true);
     final plan = _travelPlan;
     final validation = _travelValidation;
@@ -216,10 +216,23 @@ class _TravelHomeState extends State<TravelHome> {
     else if (_aiPending) { _aiPending = false; }
   }
 
+  void _retryAiAfterSignIn() {
+    if (!mounted || !_aiClient.isAvailable || _visits.isEmpty ||
+        (_aiResult?.reason != AiUnavailableReason.signIn && _aiResult?.reason != AiUnavailableReason.sessionExpired)) return;
+    if (_autoAiReview) {
+      _verifyWithAi();
+    } else {
+      setState(() => _aiResult = null);
+    }
+  }
+
   Future<void> _generateTravelPlan() async {
     _refreshTravelPlan(autoAi: false);
     setState(() => _tab = 3);
-    if (_autoAiReview && _aiResult == null && _visits.isNotEmpty) await _verifyWithAi();
+    if (_autoAiReview && _visits.isNotEmpty &&
+        (_aiResult == null || (_aiResult?.status == 'unavailable' && _aiClient.isAvailable))) {
+      await _verifyWithAi();
+    }
   }
 
   Future<void> _regenerateTravelPlan() async {
@@ -265,6 +278,7 @@ class _TravelHomeState extends State<TravelHome> {
           _loadAliases();
           _pullRemote(showFeedback: false);
           _subscribeRealtime();
+          _retryAiAfterSignIn();
         } else {
           _sync.unsubscribe();
         }
@@ -577,6 +591,7 @@ class _TravelHomeState extends State<TravelHome> {
                         }
                         if (!dialogContext.mounted) return;
                         Navigator.pop(dialogContext);
+                        _retryAiAfterSignIn();
                       } catch (e) {
                         setDialogState(() {
                           busy = false;
@@ -1687,7 +1702,7 @@ class _TravelHomeState extends State<TravelHome> {
     plan: _travelPlan, validation: _travelValidation, doctors: _doctors, aiBusy: _aiBusy, aiResult: _aiResult, autoReview: _autoAiReview,
     onGenerate: _generateTravelPlan, onVerify: () => _verifyWithAi(manual: true), onIssues: _reviewIssues, onCorrections: _applyCorrections,
     onRegenerate: _regenerateTravelPlan, onCopy: _copyAllRoutes,
-    onAutoReview: (value) => setState(() => _autoAiReview = value),
+    onAutoReview: (value) => setState(() => _autoAiReview = value), onSignIn: _signInDialog,
   );
 
   Future<void> _copyAllRoutes() async {
