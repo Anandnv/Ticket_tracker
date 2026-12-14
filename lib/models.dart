@@ -46,7 +46,7 @@ class CampVisit {
 
   bool get isManualRoute => city == CampCity.custom;
   bool get isCampaignRoute => isManualRoute && locationStatus != null;
-  String get placeLabel => isManualRoute ? (customPlace ?? '') : city.label;
+  String get placeLabel => isManualRoute ? normalizeLocation(customPlace ?? '') : city.label;
   String get stationLabel => isManualRoute ? (stationCode ?? placeLabel) : city.station;
   String get dateKey => _dateKey(date);
 
@@ -148,7 +148,7 @@ class CampVisit {
     }
     if (isManualRoute) {
       return locationIdentity == other.locationIdentity &&
-          (travelFrom ?? '').toUpperCase() == (other.travelFrom ?? '').toUpperCase();
+          normalizeLocation(travelFrom ?? '').toUpperCase() == normalizeLocation(other.travelFrom ?? '').toUpperCase();
     }
     return city == other.city;
   }

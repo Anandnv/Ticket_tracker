@@ -3,6 +3,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:karunya_camp_travel/main.dart';
 
+import 'helpers/widget_helpers.dart';
+
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
@@ -14,14 +16,16 @@ void main() {
 
     expect(find.text('MONTHLY TRAVEL PLAN'), findsOneWidget);
     expect(find.text('No plan loaded'), findsOneWidget);
-    expect(find.text('No tickets yet'), findsOneWidget);
     expect(find.text('December 2026'), findsNothing);
+    final emptyTickets = find.text('No tickets yet');
+    await reveal(tester, emptyTickets, overviewScrollable());
+    expect(emptyTickets, findsOneWidget);
 
-    await tester.tap(find.text('Tour plan').last);
+    await tester.tap(navigationLabel('Tour plan'));
     await tester.pumpAndSettle();
     expect(find.text('No visits yet'), findsOneWidget);
 
-    await tester.tap(find.text('Tickets').last);
+    await tester.tap(navigationLabel('Tickets'));
     await tester.pumpAndSettle();
     expect(find.text('No tickets in this view'), findsOneWidget);
   });
@@ -38,15 +42,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('December 2026'), findsOneWidget);
-    Future<void> openClear() async {
-      await tester.tap(find.byTooltip('More actions'));
-      await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('Clear plan'));
-      await tester.tap(find.text('Clear plan'));
-      await tester.pumpAndSettle();
-    }
-
-    await openClear();
+    await openClearPlan(tester);
     expect(find.text('Clear the current plan?'), findsOneWidget);
     expect(find.textContaining('any cloud plan will NOT be cleared'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
@@ -56,8 +52,8 @@ void main() {
     expect(saved.state.booked, isNotEmpty);
     expect(saved.state.dateOverrides, isNotEmpty);
 
-    await openClear();
-    await tester.tap(find.text('Clear plan').last);
+    await openClearPlan(tester);
+    await tester.tap(clearPlanConfirmation());
     await tester.pumpAndSettle();
     saved = await storage.load();
     expect(saved.status, LoadStatus.loaded);

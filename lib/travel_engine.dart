@@ -10,8 +10,8 @@ String travelLegId(String doctor, String from, String to, DateTime campDate) =>
     '$doctor|$from-$to|${dateKey(campDate)}';
 
 String manualTravelLegId(String doctor, String from, String to, DateTime date, String direction) =>
-    '$doctor|manual:${Uri.encodeComponent(from.toUpperCase())}>'
-    '${Uri.encodeComponent(to.toUpperCase())}:$direction|${dateKey(date)}';
+    '$doctor|manual:${Uri.encodeComponent(normalizeLocation(from).toUpperCase())}>'
+    '${Uri.encodeComponent(normalizeLocation(to).toUpperCase())}:$direction|${dateKey(date)}';
 
 class TravelCampaign {
   const TravelCampaign({
@@ -186,7 +186,7 @@ class TravelEngine {
     for (final campaign in campaigns) {
       if (campaign.manual) {
         final from = normalizeLocation(campaign.from ?? '');
-        final to = campaign.location;
+        final to = normalizeLocation(campaign.location);
         if (from.isEmpty || to.isEmpty || from.toUpperCase() == to.toUpperCase()) continue;
         final key = travelDoctorKey(campaign.doctorId, campaign.doctorName);
         journeys.add(_journey(campaign, from, to, campaign.date, campaign.date, 'To visit',

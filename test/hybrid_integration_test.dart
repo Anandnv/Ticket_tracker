@@ -10,6 +10,8 @@ import 'package:karunya_camp_travel/travel_resolution.dart';
 import 'package:karunya_camp_travel/travel_validation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'helpers/widget_helpers.dart';
+
 class _Ai implements TravelAiClient {
   _Ai({this.fail = false});
   final bool fail;
@@ -135,7 +137,7 @@ void main() {
     await AppStorage().save(AppState(visits: [CampVisit(doctor: 'Suhail', date: DateTime(2026, 12, 3), city: CampCity.thrissur)], booked: const {}, dateOverrides: const {}));
     await tester.pumpWidget(KarunyaTravelApp(aiClient: ai, reviewCache: MemoryReviewCache()));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Generate Travel Plan').first);
+    await tester.tap(overviewButton('Generate Travel Plan'));
     await tester.pumpAndSettle();
     expect(ai.reviews, 1);
     expect(find.text('Automatic Validation: PASSED'), findsOneWidget);
@@ -146,10 +148,12 @@ void main() {
     final ai = _Ai();
     await tester.pumpWidget(KarunyaTravelApp(aiClient: ai, reviewCache: MemoryReviewCache()));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Generate Travel Plan').first);
+    await tester.tap(overviewButton('Generate Travel Plan'));
     await tester.pumpAndSettle();
     expect(ai.reviews, 0);
-    expect(find.text('No travel routes yet. Import a tour plan or add visits, then generate the travel plan.'), findsOneWidget);
+    final emptyRoutes = find.text('No travel routes yet. Import a tour plan or add visits, then generate the travel plan.');
+    await reveal(tester, emptyRoutes, dashboardScrollable());
+    expect(emptyRoutes, findsOneWidget);
   });
 
   testWidgets('navigation and copy reuse AI; clearing removes the dashboard state', (tester) async {
@@ -158,28 +162,27 @@ void main() {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async => null);
     await tester.pumpWidget(KarunyaTravelApp(aiClient: ai, reviewCache: MemoryReviewCache()));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Generate Travel Plan').first);
+    await tester.tap(overviewButton('Generate Travel Plan'));
     await tester.pumpAndSettle();
     expect(ai.reviews, 1);
-    await tester.tap(find.text('Tour plan').last);
+    await tester.tap(navigationLabel('Tour plan'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Travel plan').last);
+    await tester.tap(navigationLabel('Travel plan'));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Copy All Routes'));
-    await tester.tap(find.text('Copy All Routes'));
+    final copy = find.text('Copy All Routes');
+    await reveal(tester, copy, dashboardScrollable());
+    await tester.tap(copy);
     await tester.pumpAndSettle();
     expect(ai.reviews, 1);
-    await tester.tap(find.byTooltip('More actions'));
+    await openClearPlan(tester);
+    await tester.tap(clearPlanConfirmation());
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Clear plan'));
-    await tester.tap(find.text('Clear plan'));
+    await tester.tap(navigationLabel('Travel plan'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Clear plan').last);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Travel plan').last);
-    await tester.pumpAndSettle();
-    expect(find.text('No travel routes yet. Import a tour plan or add visits, then generate the travel plan.'), findsOneWidget);
     expect(find.text('AI Review: NOT REQUESTED'), findsOneWidget);
+    final emptyRoutes = find.text('No travel routes yet. Import a tour plan or add visits, then generate the travel plan.');
+    await reveal(tester, emptyRoutes, dashboardScrollable());
+    expect(emptyRoutes, findsOneWidget);
     expect(ai.reviews, 1);
   });
 }

@@ -5,6 +5,7 @@ import 'package:karunya_camp_travel/models.dart';
 import 'package:karunya_camp_travel/route_planner.dart';
 import 'package:karunya_camp_travel/storage.dart';
 import 'package:karunya_camp_travel/supabase_sync.dart';
+import 'package:karunya_camp_travel/travel_engine.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -63,6 +64,34 @@ void main() {
       ),
     ]);
     expect(updated.map((leg) => leg.id), original.map((leg) => leg.id));
+    expect(updated.map((leg) => '${leg.from} -> ${leg.to}'), [
+      'TIRUR -> kozhikode', 'kozhikode -> TIRUR',
+    ]);
+    expect(updated.first.campPlace, 'kozhikode');
+    expect(manual(returnTrip: true).sameVisit(CampVisit(
+      doctor: 'Anand', date: DateTime(2026, 12, 13), city: CampCity.custom,
+      travelFrom: ' TIRUR ', customPlace: ' kozhikode ', includeReturn: true,
+    )), isTrue);
+  });
+
+  test('manual IDs collapse internal spacing and preserve encoding for special characters', () {
+    final date = DateTime(2026, 12, 13);
+    final a = CampVisit(doctor: 'Anand', date: date, city: CampCity.custom,
+      travelFrom: '  New\t Delhi  ', customPlace: '  Kozhikode\n Junction  ', includeReturn: true);
+    final b = CampVisit(doctor: 'Anand', date: date, city: CampCity.custom,
+      travelFrom: 'new delhi', customPlace: 'kozhikode junction', includeReturn: true);
+    final legs = buildTicketLegs([a]);
+    expect(legs.map((leg) => leg.id), buildTicketLegs([b]).map((leg) => leg.id));
+    expect(legs.first.id, 'Anand|manual:NEW%20DELHI>KOZHIKODE%20JUNCTION:out|2026-12-13');
+    expect(legs.last.id, 'Anand|manual:NEW%20DELHI>KOZHIKODE%20JUNCTION:back|2026-12-13');
+    expect(legs.first.from, 'New Delhi');
+    expect(legs.first.to, 'Kozhikode Junction');
+    final reconciled = reconcileState(newLegs: buildTicketLegs([b]),
+      previousBooked: {legs.first.id: true}, previousDateOverrides: {legs.last.id: '2026-12-14'});
+    expect(reconciled.booked, {legs.first.id: true});
+    expect(reconciled.dateOverrides, {legs.last.id: '2026-12-14'});
+    expect(manualTravelLegId('Anand', ' A>B ', ' C|D ', date, 'out'),
+      'Anand|manual:A%3EB>C%7CD:out|2026-12-13');
   });
 
   test('opposite-direction visits on the same day do not share IDs', () {
