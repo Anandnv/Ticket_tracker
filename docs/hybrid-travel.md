@@ -27,10 +27,12 @@ The migration is additive and does not change the existing `workspace_state` cam
 ```bash
 supabase db push
 supabase functions deploy travel-ai
-supabase secrets set OPENAI_API_KEY
+supabase secrets set GEMINI_API_KEY
 ```
 
-Set the secret through your deployment environment or CLI; never put a provider key in Flutter, Git, or a public configuration file. `OPENAI_MODEL` is optional and defaults to `gpt-4o-mini`. The Edge Function verifies the caller’s Supabase session, restricts request/response schemas, filters sensitive schedule lines, limits provider calls and returns a safe unavailable response on failure.
+Gemini is the default provider. Create a Gemini API key in Google AI Studio and enter it privately as the Supabase Edge secret `GEMINI_API_KEY`; never put it in Flutter, Git, chat, or a public configuration file. The function uses Gemini’s native API and `x-goog-api-key` header, including for newer authorization keys. `GEMINI_MODEL` is optional and defaults to `gemini-3.8-flash`. Keep the Google project on its free tier and choose a free-tier model if you require zero-cost usage; quotas apply and requests can be rate-limited. Do not send patient or medical details to a free-tier provider.
+
+OpenAI is optional and is never used as a fallback: it requires explicitly setting `AI_PROVIDER=openai` and `OPENAI_API_KEY`; `OPENAI_MODEL` defaults to `gpt-4o-mini` and may incur charges. The Edge Function verifies the caller’s Supabase session, restricts request/response schemas, filters sensitive schedule lines, limits provider calls and returns a safe unavailable response on failure.
 
 `supabase/migrations/20261212090000_hybrid_travel_mappings_and_cache.sql` creates `kerala_stations`, `travel_doctors`, `travel_location_aliases`, `travel_doctor_aliases`, and `travel_ai_reviews`. RLS follows the existing authenticated workspace policy. The station dataset is bundled locally so routing and verification do not depend on an AI call or network access. See [Kerala station data](kerala-stations.md) for source and limitations.
 

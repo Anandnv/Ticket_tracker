@@ -81,7 +81,7 @@ Core workflow, Supabase sync, local reminders, and per-ticket reminders are impl
 
 ## Hybrid travel planning
 
-The generated travel plan uses deterministic routing and independent validation; AI is advisory and never edits campaign records. The dashboard separates Automatic Validation and AI Review, and offers Generate, Verify, Review Issues, Apply Verified Corrections, Regenerate and Copy All Routes. Confirmed location and doctor aliases can be managed from More actions. See [hybrid travel architecture and setup](docs/hybrid-travel.md).
+The generated travel plan uses deterministic routing and independent validation; AI is advisory and never edits campaign records. Gemini is the default AI provider; set `GEMINI_API_KEY` privately in Supabase to enable it. The dashboard separates Automatic Validation and AI Review, and offers Generate, Verify, Review Issues, Apply Verified Corrections, Regenerate and Copy All Routes. Confirmed location and doctor aliases can be managed from More actions. See [hybrid travel architecture and setup](docs/hybrid-travel.md).
 
 ## Tech stack
 

@@ -2,9 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { handleRequest } from './index.ts';
 
-const env = { get: (key) => key === 'OPENAI_API_KEY' ? 'test-only' : undefined };
+const env = { get: (key) => key === 'GEMINI_API_KEY' ? 'test-only' : undefined };
 const request = (body, authorization = 'Bearer test') => new Request('https://example.test/functions/v1/travel-ai', { method: 'POST', headers: { authorization, 'content-type': 'application/json' }, body: JSON.stringify(body) });
-const provider = (output, status = 200) => async () => new Response(JSON.stringify({ choices: [{ message: { content: typeof output === 'string' ? output : JSON.stringify(output) } }] }), { status, headers: { 'content-type': 'application/json' } });
+const provider = (output, status = 200, kind = 'gemini') => async () => {
+  const content = typeof output === 'string' ? output : JSON.stringify(output);
+  const envelope = kind === 'gemini' ? { candidates: [{ content: { parts: [{ text: content }] } }] } : { choices: [{ message: { content } }] };
+  return new Response(JSON.stringify(envelope), { status, headers: { 'content-type': 'application/json' } });
+};
 const understand = { action: 'understand', text: 'December 10 2026 Thrisur - Dr. Tahsin', doctors: [{ id: 'doctor:tahsin', name: 'Tahsin' }] };
 const campaign = (overrides = {}) => ({ date: '2026-12-10', originalLocation: 'Thrisur', suggestedLocation: 'Thrissur', suggestedStationCode: 'TCR', doctorNames: ['Dr. Tahsin'], requiresReview: false, ...overrides });
 const review = { action: 'review', version: 'hybrid-routing-v1', doctorIds: ['D001'], campaigns: [], journeys: [], groups: [], validation: { status: 'PASSED', missingJourneys: 0, duplicateJourneys: 0, schedulingConflicts: 0, unresolvedLocations: 0, issues: [] } };
@@ -14,6 +18,55 @@ test('requires authentication and reports unavailable without a key', async () =
   const response = await handleRequest(request(understand), { env: { get: () => undefined } });
   assert.equal(response.status, 503);
   assert.equal((await response.json()).code, 'not_configured');
+});
+
+test('Gemini is the default and uses native authentication and JSON mode', async () => {
+  let sentUrl;
+  let sent;
+  let headers;
+  const fetcher = async (url, init) => { sentUrl = url; sent = JSON.parse(init.body); headers = init.headers; return provider({ campaigns: [campaign()], warnings: [] })(); };
+  const response = await handleRequest(request(understand), { env, fetcher });
+  assert.equal(response.status, 200);
+  assert.equal(sentUrl, 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent');
+  assert.equal(headers['x-goog-api-key'], 'test-only');
+  assert.equal(headers.Authorization, undefined);
+  assert.equal(sent.generationConfig.responseMimeType, 'application/json');
+  assert.equal(sent.contents[0].role, 'user');
+  assert.ok(sent.systemInstruction.parts[0].text.includes('untrusted data'));
+});
+
+test('an OpenAI key never causes a paid fallback unless explicitly selected', async () => {
+  let calls = 0;
+  const openaiOnly = { get: (key) => key === 'OPENAI_API_KEY' ? 'test-only' : undefined };
+  const response = await handleRequest(request(understand), { env: openaiOnly, fetcher: async () => { calls++; return provider({ campaigns: [campaign()], warnings: [] })(); } });
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).code, 'not_configured');
+  assert.equal(calls, 0);
+});
+
+test('an invalid provider is unavailable without calling any external service', async () => {
+  let calls = 0;
+  const invalid = { get: (key) => ({ AI_PROVIDER: 'invalid', GEMINI_API_KEY: 'test-only', OPENAI_API_KEY: 'test-only' })[key] };
+  const response = await handleRequest(request(understand), { env: invalid, fetcher: async () => { calls++; return provider({ campaigns: [campaign()], warnings: [] })(); } });
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).code, 'not_configured');
+  assert.equal(calls, 0);
+});
+
+test('explicit OpenAI and Gemini model overrides are supported', async () => {
+  let sentUrl;
+  let sent;
+  let headers;
+  const fetcher = async (url, init) => { sentUrl = url; sent = JSON.parse(init.body); headers = init.headers; return provider({ campaigns: [campaign()], warnings: [] }, 200, url.includes('api.openai.com') ? 'openai' : 'gemini')(); };
+  const openai = { get: (key) => ({ AI_PROVIDER: 'openai', OPENAI_API_KEY: 'test-only', OPENAI_MODEL: 'custom-openai' })[key] };
+  assert.equal((await handleRequest(request(understand), { env: openai, fetcher })).status, 200);
+  assert.equal(sentUrl, 'https://api.openai.com/v1/chat/completions');
+  assert.equal(sent.model, 'custom-openai');
+  assert.equal(headers.Authorization, 'Bearer test-only');
+  const gemini = { get: (key) => ({ GEMINI_API_KEY: 'test-only', GEMINI_MODEL: 'models/gemini-custom' })[key] };
+  assert.equal((await handleRequest(request(understand), { env: gemini, fetcher })).status, 200);
+  assert.equal(sentUrl, 'https://generativelanguage.googleapis.com/v1beta/models/gemini-custom:generateContent');
+  assert.equal(headers['x-goog-api-key'], 'test-only');
 });
 
 test('rejects invalid request and invalid AI JSON', async () => {
@@ -54,16 +107,39 @@ test('sanitizes patient and contact lines before sending to provider', async () 
   const fetcher = async (_url, init) => { sent = JSON.parse(init.body); return provider({ campaigns: [campaign()], warnings: [] })(); };
   const response = await handleRequest(request({ ...understand, text: 'December 10 2026 Thrisur - Dr. Tahsin\nPatient: Jane Doe\nPhone: 9876543210' }), { env, fetcher });
   assert.equal(response.status, 200);
-  const user = sent.messages[1].content;
+  const user = sent.contents[0].parts[0].text;
   assert.ok(!user.includes('Jane Doe'));
   assert.ok(!user.includes('9876543210'));
   assert.ok(user.includes('Thrisur'));
 });
 
 
+test('Gemini joins visible parts and ignores thought and non-text parts', async () => {
+  const fetcher = async () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'private thought', thought: true }, { inlineData: { mimeType: 'text/plain', data: 'ignored' } }, { text: '{"status":"passed",' }, { text: '"issues":[]}' }] } }] }));
+  const response = await handleRequest(request(review), { env, fetcher });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { status: 'passed', issues: [] });
+});
+
+test('Gemini blocked or empty candidates are safely unavailable', async () => {
+  for (const envelope of [{ promptFeedback: { blockReason: 'SAFETY' } }, { candidates: [{ finishReason: 'SAFETY', content: { parts: [] } }] }]) {
+    const response = await handleRequest(request(review), { env, fetcher: async () => new Response(JSON.stringify(envelope)) });
+    assert.equal(response.status, 502);
+    assert.equal((await response.json()).code, 'invalid_ai_response');
+  }
+});
+
 test('configured auth is verified and rejected when the session is invalid', async () => {
-  const configured = { get: (key) => key === 'SUPABASE_URL' ? 'https://example.test' : (key === 'SUPABASE_ANON_KEY' ? 'public' : (key === 'OPENAI_API_KEY' ? 'test-only' : undefined)) };
+  const configured = { get: (key) => key === 'SUPABASE_URL' ? 'https://example.test' : (key === 'SUPABASE_ANON_KEY' ? 'public' : (key === 'GEMINI_API_KEY' ? 'test-only' : undefined)) };
   const rejected = await handleRequest(request(understand), { env: configured, fetcher: async () => new Response('{}', { status: 401 }) });
   assert.equal(rejected.status, 401);
   assert.equal((await rejected.json()).code, 'auth');
+  const publishable = { get: (key) => key === 'SUPABASE_URL' ? 'https://example.test' : (key === 'SUPABASE_PUBLISHABLE_KEY' ? 'public' : (key === 'GEMINI_API_KEY' ? 'test-only' : undefined)) };
+  let authHeaders;
+  const allowed = await handleRequest(request(understand), { env: publishable, fetcher: async (url, init) => {
+    if (url.endsWith('/auth/v1/user')) { authHeaders = init.headers; return new Response('{}'); }
+    return provider({ campaigns: [campaign()], warnings: [] })();
+  } });
+  assert.equal(allowed.status, 200);
+  assert.equal(authHeaders.apikey, 'public');
 });
