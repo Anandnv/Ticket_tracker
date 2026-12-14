@@ -6,7 +6,7 @@ import 'travel_ai.dart';
 
 /// The provider key is never present in the Flutter application.
 class SupabaseTravelAiClient implements TravelAiClient {
-  SupabaseTravelAiClient(this.clientProvider, {this.timeout = const Duration(seconds: 20)});
+  SupabaseTravelAiClient(this.clientProvider, {this.timeout = const Duration(seconds: 45)});
   final SupabaseClient? Function() clientProvider;
   final Duration timeout;
 

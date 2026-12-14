@@ -106,7 +106,7 @@ test('provider errors distinguish invalid keys, unavailable models and outages s
   ];
   for (const [status, body, code] of cases) {
     const fetcher = async () => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
-    const response = await handleRequest(request(review), { env, fetcher });
+    const response = await handleRequest(request(review), { env, fetcher, retryDelayMs: 0 });
     assert.equal(response.status, 503);
     assert.deepEqual(await response.json(), { error: 'AI review currently unavailable.', code });
   }
@@ -117,6 +117,56 @@ test('provider timeout is distinguishable from invalid output', async () => {
   const response = await handleRequest(request(review), { env, fetcher });
   assert.equal(response.status, 504);
   assert.deepEqual(await response.json(), { error: 'AI review currently unavailable.', code: 'timeout' });
+});
+
+test('transient provider errors retry once and then succeed', async () => {
+  let calls = 0;
+  const fetcher = async () => {
+    calls++;
+    return calls === 1 ? provider({}, 503)() : provider({ status: 'passed', issues: [] })();
+  };
+  const response = await handleRequest(request(review), { env, fetcher, retryDelayMs: 0 });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { status: 'passed', issues: [] });
+  assert.equal(calls, 2);
+});
+
+test('persistent provider errors stop after one retry and quota is not retried', async () => {
+  for (const [status, expectedStatus, code, expectedCalls] of [[503, 503, 'provider_unavailable', 2], [504, 504, 'timeout', 2], [429, 503, 'quota', 1], [401, 503, 'provider_auth', 1]]) {
+    let calls = 0;
+    const fetcher = async () => { calls++; return provider({}, status)(); };
+    const response = await handleRequest(request(review), { env, fetcher, retryDelayMs: 0 });
+    assert.equal(response.status, expectedStatus);
+    assert.deepEqual(await response.json(), { error: 'AI review currently unavailable.', code });
+    assert.equal(calls, expectedCalls);
+  }
+});
+
+test('network errors retry once and do not expose upstream details', async () => {
+  let calls = 0;
+  const fetcher = async () => {
+    calls++;
+    if (calls === 1) throw new TypeError('private network detail');
+    return provider({ status: 'passed', issues: [] })();
+  };
+  const response = await handleRequest(request(review), { env, fetcher, retryDelayMs: 0 });
+  assert.equal(response.status, 200);
+  assert.equal(calls, 2);
+  const failed = await handleRequest(request(review), { env, retryDelayMs: 0, fetcher: async () => { throw new TypeError('private network detail'); } });
+  assert.equal(failed.status, 503);
+  assert.deepEqual(await failed.json(), { error: 'AI review currently unavailable.', code: 'provider_unavailable' });
+});
+
+test('the provider deadline aborts a slow request without retrying it', async () => {
+  let calls = 0;
+  const fetcher = async (_url, init) => {
+    calls++;
+    await new Promise((_resolve, reject) => init.signal.addEventListener('abort', () => reject(new DOMException('private', 'AbortError')), { once: true }));
+  };
+  const response = await handleRequest(request(review), { env, fetcher, providerTimeoutMs: 10, retryDelayMs: 0 });
+  assert.equal(response.status, 504);
+  assert.deepEqual(await response.json(), { error: 'AI review currently unavailable.', code: 'timeout' });
+  assert.equal(calls, 1);
 });
 
 test('review explicitly asks AI to flag same-day location conflicts', async () => {

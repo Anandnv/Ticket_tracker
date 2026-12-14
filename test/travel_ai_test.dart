@@ -234,6 +234,14 @@ Visit #1: 16 (Wednesday) dr.Hareesh
     expect(invalidResult.reason, AiUnavailableReason.invalidResponse);
   });
 
+  test('AI client allows time for a gateway retry and explains transient failures', () {
+    final client = SupabaseTravelAiClient(() => null);
+    expect(client.timeout, const Duration(seconds: 45));
+    expect(AiUnavailableReason.timeout.message, contains('automatic validation still works'));
+    expect(AiUnavailableReason.providerUnavailable.message, contains('automatic validation still works'));
+    expect(aiFailureFromResponse(503, {'code': 'provider_unavailable'}), AiUnavailableReason.providerUnavailable);
+  });
+
   test('AI explains sign-in and safe gateway errors without exposing raw details', () async {
     final plan = const TravelEngine().generate([CampVisit(doctor: 'Suhail', date: DateTime(2026, 12, 3), city: CampCity.thrissur)]);
     final validation = const TravelValidator().validate(plan);
