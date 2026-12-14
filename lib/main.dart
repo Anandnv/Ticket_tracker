@@ -211,7 +211,12 @@ class _TravelHomeState extends State<TravelHome> {
     final result = await _aiReviews.review(plan, validation);
     if (!mounted) return;
     final latest = fingerprint == _planFingerprint;
-    setState(() { if (latest) _aiResult = result; _aiBusy = false; });
+    setState(() {
+      if (latest) {
+        _aiResult = result;
+      }
+      _aiBusy = false;
+    });
     if (!latest && _autoAiReview && _visits.isNotEmpty) { _aiPending = false; _verifyWithAi(); }
     else if (_aiPending) { _aiPending = false; }
   }
