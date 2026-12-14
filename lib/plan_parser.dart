@@ -209,7 +209,8 @@ final _monthWord = RegExp(
 );
 final _yearWord = RegExp(r'\b20\d{2}\b');
 final _doctorPattern = RegExp(
-  r"\bDr\.?\s+((?:[A-Za-z]\.\s+)+(?:[A-Za-z][A-Za-z'’\-]*)?|[A-Za-z][A-Za-z'’\-]*)",
+  "\\b(?:$doctorTitlePrefixPattern)+"
+  r"((?:[A-Za-z]\.\s+)+(?:[A-Za-z][A-Za-z'’\-]*)?|[A-Za-z][A-Za-z'’\-]*)",
   caseSensitive: false,
 );
 final _visitPrefix = RegExp(r'^\s*visit\s*#?\s*\d+\s*:\s*', caseSensitive: false);

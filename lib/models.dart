@@ -202,12 +202,16 @@ class TicketLeg {
   String get campPlace => customCampPlace ?? campCity.label;
 }
 
+/// Shared by import and normalization; punctuation or whitespace must separate
+/// the title from a name so words like "Drew" are not mistaken for "Dr".
+const doctorTitlePrefixPattern = r'Dr(?=[\s.\-–—]|$)[\s.\-–—]*';
+
 /// Normalizes a doctor name for identity/comparison.
-/// Strips a leading "Dr"/"Dr." prefix, collapses whitespace, and title-cases.
+/// Strips a leading doctor title, collapses whitespace, and title-cases.
 String normalizeDoctorName(String raw) {
   var name = raw
       .trim()
-      .replaceFirst(RegExp(r'^(Dr\.?\s*)+', caseSensitive: false), '')
+      .replaceFirst(RegExp('^(?:$doctorTitlePrefixPattern)+', caseSensitive: false), '')
       .trim();
   // Strip trailing possessive "'s" (e.g. "Suhail's" from headings/copied text).
   name = name.replaceFirst(RegExp(r"['’]s$", caseSensitive: false), '');

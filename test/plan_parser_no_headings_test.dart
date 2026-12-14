@@ -2,8 +2,88 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:karunya_camp_travel/models.dart';
 import 'package:karunya_camp_travel/plan_parser.dart';
 import 'package:karunya_camp_travel/route_planner.dart';
+import 'package:karunya_camp_travel/travel_ai.dart';
 
 void main() {
+  for (final title in [
+    'dr. anand', 'dr.anand', 'dr anand', 'dr-anand', 'DR. ANAND',
+    'Dr.  Anand', 'Dr - Anand', 'Dr. - Anand', 'Dr–Anand', 'Dr—Anand',
+  ]) {
+    test('accepts doctor title spelling: $title', () {
+      final result = parseTourPlanDetailed('December 14 2026 TVM - $title');
+      expect(result.visits.single.doctor, 'Anand');
+      expect(result.visits.single.date, DateTime(2026, 12, 14));
+      expect(result.visits.single.city, CampCity.trivandrum);
+      expect(result.warnings, isEmpty);
+      expect(normalizeDoctorName(title), 'Anand');
+      expect(visitDoctorIdentity(title), visitDoctorIdentity('Anand'));
+    });
+  }
+
+  test('doctor title variants can be mixed with commas and existing initials', () {
+    final result = parseTourPlanDetailed('''
+December 2026
+TVM:
+14 - dr.Anand, dr.sandeep and dr-hareesh
+15 - DR. A. Kumar, Dr. Dr. Anand
+''');
+    expect(result.visits.map((visit) => visit.doctor), ['Anand', 'Hareesh', 'Sandeep', 'A. Kumar', 'Anand']);
+    expect(normalizeDoctorName('Dr. Dr. Anand'), 'Anand');
+    expect(result.warnings, isEmpty);
+  });
+
+  test('doctor title matching does not strip names beginning with Dr', () {
+    final result = parseTourPlanDetailed('''
+13/12/26 TVM - Dr. Drew
+14/12/26 TVM - dr-Dravid
+15/12/26 TVM - dr Drake
+''');
+    expect(result.visits.map((visit) => visit.doctor), ['Drew', 'Dravid', 'Drake']);
+    expect(normalizeDoctorName('Drew'), 'Drew');
+    expect(normalizeDoctorName('Dravid'), 'Dravid');
+    expect(normalizeDoctorName('Drake'), 'Drake');
+    expect(result.warnings, isEmpty);
+  });
+
+  test('doctor title variants preserve Calicut and the same-day conflict', () {
+    final draft = analyzeTourPlan('''
+December 2026
+
+calicut
+
+14 - dr.Anand , dr.sandeep
+18 - dr.hareesh
+23 - dr.anand
+
+trivandrum
+
+23 - dr.Anand
+18 - dr.sandeep
+26 - dr.Hareesh
+''');
+    expect(draft.entries, hasLength(7));
+    expect(draft.entries.take(4).every((entry) => entry.originalLocation == 'calicut'), isTrue);
+    expect(draft.entries.skip(4).every((entry) => entry.city == CampCity.trivandrum), isTrue);
+    final prepared = const HybridImportService(doctors: []).prepare(draft);
+    expect(prepared.needsDetails, isFalse);
+    final result = prepared.resolve();
+    expect(result.visits, hasLength(7));
+    expect(result.visits.where((visit) => visit.stationCode == 'CLT'), hasLength(4));
+    expect(result.visits.where((visit) => visit.city == CampCity.trivandrum), hasLength(3));
+    expect(result.warnings.single, allOf(contains('Conflict'), contains('Dr. Anand'), contains('2026-12-23'), contains('Kozhikode'), contains('Trivandrum')));
+  });
+
+  test('doctor title variants do not change day-only date delimiters', () {
+    final draft = analyzeTourPlan('''
+December 2026
+TVM:
+14 dr.Anand
+15 - dr-anand
+''');
+    expect(draft.entries.single.day, 15);
+    expect(draft.warnings.single, contains('Could not parse'));
+  });
+
   test('parses dated doctor rows without headings or visit numbers', () {
     final result = parseTourPlanDetailed('''
 October 1 2026 TVM - Dr. Tahsin
