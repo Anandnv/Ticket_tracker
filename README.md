@@ -14,12 +14,13 @@ Core workflow, Supabase sync, local reminders, and per-ticket reminders are impl
 
 ### Tour plan & visits
 - Fresh installations start with an empty plan. Previously saved plans remain in place until changed by the user or normal cloud sync.
-- Import tour plan text and review parsed visits before applying; headings are optional. Dates and doctor names can be on each line. When a year or month is missing, the app asks for it; it asks separately for each unknown visit location. Recognized TVM/Thrissur labels remain optional context.
+- Choose **Import plan** to enter tour plan text, then **Review import** to review parsed visits; headings are optional. Dates and doctor names can be on each line. When a year or month is missing, the app asks for it; it asks separately for each unknown visit location. Recognized TVM/Thrissur labels remain optional context.
+- After **Use this plan**, if visits already exist, explicitly choose **Keep old plans + add new** (recommended) or **Replace old plans with new** (destructive). Keep retains every existing visit across all months, including the imported month, adds new visits, and skips exact duplicates while keeping the existing copy. Different places for the same doctor and date are kept with a warning. Replace removes **all** existing visits across **all** months and uses only the imported plan. The choice shows the removal count and warns if booked ticket marks or edited dates would disappear; **Go back** returns to review and dismissal applies nothing. With no existing visits, the choice is skipped and Use this plan applies the import directly.
 - For an unknown location, choose Thrissur/Trivandrum or enter a custom From and To / visiting place with an optional return ticket. Numeric dates use day/month/year; two-digit years are interpreted as 2000–2099.
-- Add, edit, and delete visits manually. Enter a doctor, visit date, From location and To / visiting place; choose whether to add a return ticket.
+- Add, edit, and delete visits manually. **Add visit** adds to the current plan without deleting unrelated visits. Enter a doctor, visit date, From location and To / visiting place; choose whether to add a return ticket.
 - Manual visits create the entered one-way route plus an optional return. The return date defaults to the visit date and can be changed on the ticket. Manual routes remain separate from automatically generated imported routes.
 - Duplicate-visit detection and parser warnings (unparsed lines / conflicts) during import.
-- Import supports rows such as `October 1 2026 TVM - Dr. Tahsin` or `13/12/26 - Dr. Anand`. Under a heading such as `December 2026`, day-only rows like `14 dr.Anand, dr.sandeep` also work; a dash or colon after the day is optional. The local parser runs first; an optional authenticated AI interpretation can help with inconsistent WhatsApp formats. Ambiguous doctors, dates and locations require confirmation. Check every visit and warning before replacing a plan.
+- Import supports rows such as `October 1 2026 TVM - Dr. Tahsin` or `13/12/26 - Dr. Anand`. Under a heading such as `December 2026`, day-only rows like `14 dr.Anand, dr.sandeep` also work; a dash or colon after the day is optional. The local parser runs first; an optional authenticated AI interpretation can help with inconsistent WhatsApp formats. Ambiguous doctors, dates and locations require confirmation. Check every visit and warning before applying a plan.
 - Visit list grouped by date and city.
 
 ### Ticket generation (route engine)
@@ -64,7 +65,7 @@ Core workflow, Supabase sync, local reminders, and per-ticket reminders are impl
 - Restore from backup JSON.
 - **More actions → Clear plan** asks for confirmation and recommends a backup. When signed in it first attempts to clear the shared workspace; when signed out it clears only this device and cloud data may return on sign-in. Daily reminder settings are kept; the app attempts to cancel ticket reminders on each device as its plan is cleared. A failed cloud request may have an uncertain outcome; check the shared plan before retrying.
 - Corrupt local-data recovery screen (does not silently overwrite unreadable data).
-- Import reconciliation keeps booking/date overrides where ticket IDs still match.
+- Import reconciliation keeps booking marks and edited ticket dates where ticket IDs still match, for either import choice. Adding a visit can change routes and invalidate old ticket IDs even when keeping existing visits; the choice warns before applying if booked marks or date edits would be removed.
 
 ### UI / app
 - Branded loading screen animation.
@@ -101,6 +102,8 @@ lib/
   models.dart              # Domain models and normalization helpers
   route_planner.dart       # Ticket leg generation rules
   plan_parser.dart         # Tour plan text parser
+  plan_import_policy.dart  # Keep/replace previews and ticket reconciliation
+  plan_import_choice_dialog.dart # Explicit import choice and warnings
   storage.dart             # Local persistence, migration, backup/restore
   supabase_config.dart     # Supabase URL/key config (public anon/publishable key)
   supabase_sync.dart       # Supabase auth/sync/realtime service
@@ -108,6 +111,8 @@ lib/
 
 test/
   itinerary_test.dart      # Route/parser/reconcile tests
+  plan_import_policy_test.dart # Keep/replace, duplicate, conflict and ticket tests
+  plan_import_flow_test.dart # Import choice and cancellation widget tests
   storage_test.dart        # Storage migration/corrupt-data/backup tests
   widget_test.dart         # Basic app smoke tests
 

@@ -1,11 +1,14 @@
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import 'models.dart';
 import 'notification_service.dart';
-import 'plan_parser.dart';
+import 'plan_import_choice_dialog.dart';
 import 'plan_import_dialog.dart';
+import 'plan_import_policy.dart';
+import 'plan_parser.dart';
 import 'route_planner.dart';
 import 'storage.dart';
 import 'supabase_config.dart';
@@ -1069,133 +1072,192 @@ class _TravelHomeState extends State<TravelHome> {
     );
     if (parsed == null || !mounted) return;
 
-    var keepOutside = false;
-    final accepted = await showDialog<bool>(
-      context: context,
-      builder: (context) => StatefulBuilder(builder: (context, setDialogState) => AlertDialog(
-        title: Text('Review ${parsed.visits.length} doctor visits'),
-        content: SizedBox(
-          width: 520,
-          height: 420,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (parsed.monthLabel != null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Text(
-                    parsed.monthLabel!,
-                    style: const TextStyle(fontWeight: FontWeight.w700),
+    while (mounted) {
+      final accepted = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          key: const ValueKey('plan-import-review'),
+          title: Text('Review ${parsed.visits.length} doctor visits'),
+          content: SizedBox(
+            width: 520,
+            height: 420,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (parsed.monthLabel != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text(
+                      parsed.monthLabel!,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
                   ),
-                ),
-              if (parsed.warnings.isNotEmpty)
-                Container(
-                  width: double.infinity,
-                  margin: const EdgeInsets.only(bottom: 10),
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: const Color(0xfffff5e5),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: const Color(0xfff2d8a7)),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Warnings (${parsed.warnings.length})',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w700,
-                          color: Color(0xff8a4b00),
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      for (final w in parsed.warnings.take(6))
-                        Padding(
-                          padding: const EdgeInsets.only(top: 2),
-                          child: Text(
-                            '• $w',
-                            style: const TextStyle(fontSize: 11, color: Color(0xff7a4a12)),
+                if (parsed.warnings.isNotEmpty)
+                  Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(bottom: 10),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xfffff5e5),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xfff2d8a7)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Warnings (${parsed.warnings.length})',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xff8a4b00),
                           ),
                         ),
-                      if (parsed.warnings.length > 6)
-                        Text(
-                          '• …and ${parsed.warnings.length - 6} more.',
-                          style: const TextStyle(fontSize: 11, color: Color(0xff7a4a12)),
-                        ),
-                    ],
+                        const SizedBox(height: 4),
+                        for (final w in parsed.warnings.take(6))
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Text(
+                              '• $w',
+                              style: const TextStyle(fontSize: 11, color: Color(0xff7a4a12)),
+                            ),
+                          ),
+                        if (parsed.warnings.length > 6)
+                          Text(
+                            '• …and ${parsed.warnings.length - 6} more.',
+                            style: const TextStyle(fontSize: 11, color: Color(0xff7a4a12)),
+                          ),
+                      ],
+                    ),
+                  ),
+                Expanded(
+                  child: ListView.separated(
+                    itemCount: parsed.visits.length,
+                    separatorBuilder: (_, __) => const Divider(height: 1),
+                    itemBuilder: (context, i) {
+                      final v = parsed.visits[i];
+                      return ListTile(
+                        dense: true,
+                        title: Text('${doctorDisplay(v.doctor)} · ${v.placeLabel}'),
+                        subtitle: Text(DateFormat('EEE, d MMM yyyy').format(v.date)),
+                      );
+                    },
                   ),
                 ),
-              Expanded(
-                child: ListView.separated(
-                  itemCount: parsed.visits.length,
-                  separatorBuilder: (_, __) => const Divider(height: 1),
-                  itemBuilder: (context, i) {
-                    final v = parsed.visits[i];
-                    return ListTile(
-                      dense: true,
-                      title: Text('${doctorDisplay(v.doctor)} · ${v.placeLabel}'),
-                      subtitle: Text(DateFormat('EEE, d MMM yyyy').format(v.date)),
-                    );
-                  },
+                const SizedBox(height: 8),
+                Text(
+                  'Nothing changes yet. If you have existing visits, you will choose whether to keep or replace them next. Booking marks and edited ticket dates stay for tickets that still exist.',
+                  style: TextStyle(fontSize: 11, color: Colors.blueGrey.shade700),
                 ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Applying this plan will replace the current visit list unless you keep visits outside the imported months. Booking marks and date overrides for tickets that still exist will be kept.',
-                style: TextStyle(fontSize: 11, color: Colors.blueGrey.shade700),
-              ),
-              CheckboxListTile(contentPadding: EdgeInsets.zero, title: const Text('Keep existing visits outside imported months'), subtitle: const Text('Useful for adjacent-month routing.'), value: keepOutside, onChanged: (value) => setDialogState(() => keepOutside = value ?? false)),
-            ],
+              ],
+            ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Go back'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Use this plan'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Go back'),
+      );
+      if (accepted != true || !mounted) return;
+
+      final existing = [..._visits];
+      final booked = {..._booked};
+      final overrides = {..._dateOverrides};
+      final currentAliases = [..._locationAliases];
+      final effectiveAliases = mergePlanImportLocationAliases(currentAliases, parsed.locationAliases);
+      final locations = LocationResolver(aliases: effectiveAliases);
+      PlanImportPreview preview(PlanImportMode mode) => previewPlanImport(
+        existing: existing,
+        incoming: parsed.visits,
+        mode: mode,
+        booked: booked,
+        dateOverrides: overrides,
+        locations: locations,
+      );
+      final keep = preview(PlanImportMode.keepExisting);
+      PlanImportMode mode;
+      PlanImportPreview selected;
+      if (existing.isEmpty) {
+        mode = PlanImportMode.keepExisting;
+        selected = keep;
+      } else {
+        final replace = preview(PlanImportMode.replaceAll);
+        final decision = await showDialog<PlanImportDecision>(
+          context: context,
+          builder: (_) => PlanImportChoiceDialog(
+            existingCount: existing.length,
+            importedCount: parsed.visits.length,
+            keepPreview: keep,
+            replacePreview: replace,
           ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Use this plan'),
-          ),
-        ],
-      )),
-    );
+        );
+        if (!mounted || decision == null) return;
+        if (decision.goBack) continue;
+        final choice = decision.mode;
+        if (choice == null) return;
+        mode = choice;
+        selected = mode == PlanImportMode.keepExisting ? keep : replace;
+      }
 
-    if (accepted != true || !mounted) return;
+      // Remote sync or alias loading may have changed the data while a dialog
+      // was open. Reopen the review rather than apply a stale preview.
+      if (!_sameImportVisits(existing, _visits) || !mapEquals(booked, _booked) ||
+          !mapEquals(overrides, _dateOverrides) || !_sameImportAliases(currentAliases, _locationAliases)) {
+        continue;
+      }
 
-    await Future.wait(parsed.doctors.where((d) => !_doctors.any((known) => known.id == d.id && doctorKey(known.name) == doctorKey(d.name))).map(_aliasRepository.saveDoctor));
-    await Future.wait([
-      ...parsed.locationAliases.map(_aliasRepository.saveLocation),
-      ...parsed.doctorAliases.map(_aliasRepository.saveDoctorAlias),
-    ]);
-    await _loadAliases();
-    final importedMonths = parsed.visits.map((v) => '${v.date.year}-${v.date.month}').toSet();
-    final retained = keepOutside ? _visits.where((v) => !importedMonths.contains('${v.date.year}-${v.date.month}')).toList() : <CampVisit>[];
-    final combined = <CampVisit>[...retained, ...parsed.visits];
-    final nextLegs = buildTicketLegs(combined, locations: LocationResolver(aliases: _locationAliases));
-    final reconciled = reconcileState(
-      newLegs: nextLegs,
-      previousBooked: _booked,
-      previousDateOverrides: _dateOverrides,
-    );
+      final doctorsToSave = parsed.doctors.where((d) => !_doctors.any((known) => known.id == d.id && doctorKey(known.name) == doctorKey(d.name))).toList();
+      final locationAliases = [...parsed.locationAliases];
+      final doctorAliases = [...parsed.doctorAliases];
+      setState(() {
+        _visits = [...selected.visits]..sort(_compareVisits);
+        _booked = selected.reconciliation.booked;
+        _dateOverrides = selected.reconciliation.dateOverrides;
+        _locationAliases = effectiveAliases;
+        _doctorAliases = mergePlanImportDoctorAliases(_doctorAliases, doctorAliases);
+        _doctors = mergeDoctorRecords([..._doctors, ...parsed.doctors], parsed.visits);
+        _tab = 0;
+        _doctorFilter = 'All';
+      });
+      _refreshTravelPlan(autoAi: true);
+      await _save();
+      if (!mounted) return;
+      await Future.wait(doctorsToSave.map(_aliasRepository.saveDoctor));
+      await Future.wait([
+        ...locationAliases.map(_aliasRepository.saveLocation),
+        ...doctorAliases.map(_aliasRepository.saveDoctorAlias),
+      ]);
+      if (!mounted) return;
+      final kept = selected.reconciliation.keptBooked;
+      final dropped = selected.reconciliation.droppedBooked;
+      final added = mode == PlanImportMode.keepExisting && existing.isNotEmpty
+          ? ' Added ${selected.addedCount} new visit${selected.addedCount == 1 ? '' : 's'}.'
+          : '';
+      final msg = dropped > 0
+          ? 'Plan imported.$added Kept $kept booked ticket${kept == 1 ? '' : 's'}; removed $dropped that no longer match.'
+          : 'Plan imported.$added Kept $kept booked ticket${kept == 1 ? '' : 's'}.';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+      return;
+    }
+  }
 
-    setState(() {
-      _visits = combined..sort(_compareVisits);
-      _booked = reconciled.booked;
-      _dateOverrides = reconciled.dateOverrides;
+  bool _sameImportVisits(List<CampVisit> previous, List<CampVisit> current) {
+    if (previous.length != current.length) return false;
+    for (var i = 0; i < previous.length; i++) {
+      if (!identical(previous[i], current[i])) return false;
+    }
+    return true;
+  }
 
-      _tab = 0;
-      _doctorFilter = 'All';
-    });
-    await _save();
-
-    if (!mounted) return;
-    final kept = reconciled.keptBooked;
-    final dropped = reconciled.droppedBooked;
-    final msg = dropped > 0
-        ? 'Plan imported. Kept $kept booked ticket${kept == 1 ? '' : 's'}; removed $dropped that no longer match.'
-        : 'Plan imported. Kept $kept booked ticket${kept == 1 ? '' : 's'}.';
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  bool _sameImportAliases(List<LocationAlias> previous, List<LocationAlias> current) {
+    final previousValues = {for (final a in previous) locationKey(a.alias): (a.location, a.stationCode, a.status)};
+    final currentValues = {for (final a in current) locationKey(a.alias): (a.location, a.stationCode, a.status)};
+    return mapEquals(previousValues, currentValues);
   }
 
   Future<void> _copyPendingTickets() async {
@@ -1871,7 +1933,7 @@ class _TravelHomeState extends State<TravelHome> {
                     ),
                     onPressed: _importPlan,
                     icon: const Icon(Icons.add),
-                    label: const Text('Import / replace plan'),
+                    label: const Text('Import plan'),
                   ),
                   OutlinedButton.icon(
                     style: OutlinedButton.styleFrom(
