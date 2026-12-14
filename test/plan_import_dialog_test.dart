@@ -69,6 +69,37 @@ Visit #1: December 3 (Thursday) - Dr. Suhail
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('the original WhatsApp plan with dashless days opens review',
+      (tester) async {
+    await tester.pumpWidget(testApp());
+    await tester.tap(find.text('Open import'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '''
+December 2026
+
+calicut
+
+14  dr.Anand , dr.sandeep
+
+18 dr.hareesh
+
+23 dr.anand
+
+trivandrum
+
+23 dr.Anand
+
+18 dr.sandeep
+
+26 dr.Hareesh
+''');
+    await tester.tap(find.text('Review import'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Review 7 doctor visits'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('the supplied October plan opens the 19-visit review',
       (tester) async {
     await tester.pumpWidget(testApp());

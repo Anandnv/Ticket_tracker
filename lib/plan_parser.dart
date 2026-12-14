@@ -225,8 +225,20 @@ final _dayFirst = RegExp(
 );
 final _isoDate = RegExp(r'\b(20\d{2})[-/](\d{1,2})[-/](\d{1,2})\b');
 final _numericDate = RegExp(r'\b(\d{1,2})[/-](\d{1,2})(?:[/-](\d{4}|\d{2}))?(?![\d/\-])');
-final _dayOnly = RegExp(r'^\s*(\d{1,2})(?:st|nd|rd|th)?(?:\s*\([^)]*\))?\s*[-–:]');
+final _dayOnly = RegExp(
+  r'^\s*(\d{1,2})(?:st|nd|rd|th)?(?:\s*\([^)]*\))?(?:\s*[-–—:.,](?!\s*\d)\s*|\s+(?=[A-Za-z]))',
+  caseSensitive: false,
+);
 final _weekday = RegExp(r'\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b', caseSensitive: false);
+
+/// Reads a leading day from a visit row, with or without punctuation before
+/// the doctor/location. Shared with AI date evidence; does not match numeric dates.
+int? dayOnlyFromPlanRow(String row) {
+  final prefix = _visitPrefix.firstMatch(row);
+  final content = prefix == null ? row : row.substring(prefix.end);
+  final match = _dayOnly.firstMatch(content);
+  return match == null ? null : int.parse(match.group(1)!);
+}
 
 final _nameContinuation = RegExp(r'^\s+([A-Z][a-z]+(?:[-’\x27][A-Za-z]+)*)');
 final _nonNameWords = RegExp(r'^(?:dr|and|at|on|visit|visits|camp|schedule|hospital|clinic|centre|center|medical|place|hall|station|college|office|school|venue|road|junction|for|to|from|in|the|tba|tbd|kochi|cochin|dubai|trivandrum|thrissur|trissur|tvm|tvc|tcr|tir|monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|may|june|july|august|september|october|november|december)$', caseSensitive: false);

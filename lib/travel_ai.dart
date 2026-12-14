@@ -371,9 +371,8 @@ Set<String> datesInText(String text) {
   }
   if (globalMonth != null && globalYear != null) {
     for (final line in text.split(RegExp(r'\r?\n'))) {
-      final row = line.replaceFirst(RegExp(r'^\s*visit\s*#?\s*\d+\s*:\s*', caseSensitive: false), '');
-      final day = RegExp(r'^\s*(\d{1,2})(?:st|nd|rd|th)?(?:\s*\([^)]*\))?\s*[-–:]').firstMatch(row);
-      if (day != null) add(globalYear, globalMonth, int.parse(day.group(1)!));
+      final day = dayOnlyFromPlanRow(line);
+      if (day != null) add(globalYear, globalMonth, day);
     }
   }
   return found;
@@ -384,7 +383,7 @@ String? weekdayForDate(String text, String date, [String? dateText]) {
   final supplied = weekday.firstMatch(dateText ?? '');
   if (supplied != null) return supplied.group(1);
   final lines = text.split(RegExp(r'\r?\n'));
-  final headings = lines.where((line) => !weekday.hasMatch(line) && !RegExp(r'\b\d{1,2}\s*[-/]|\b\d{1,2}\s+(?:january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\b|\b(?:january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\s+\d{1,2}\b', caseSensitive: false).hasMatch(line) && RegExp(r'\b(?:20\d{2}|january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\b', caseSensitive: false).hasMatch(line)).join('\n');
+  final headings = lines.where((line) => !weekday.hasMatch(line) && dayOnlyFromPlanRow(line) == null && !RegExp(r'\b\d{1,2}\s*[-/]|\b\d{1,2}\s+(?:january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\b|\b(?:january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\s+\d{1,2}\b', caseSensitive: false).hasMatch(line) && RegExp(r'\b(?:20\d{2}|january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\b', caseSensitive: false).hasMatch(line)).join('\n');
   for (final line in lines) {
     final match = weekday.firstMatch(line);
     if (match == null || !RegExp(r'\d').hasMatch(line)) continue;

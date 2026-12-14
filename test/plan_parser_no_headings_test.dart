@@ -45,21 +45,21 @@ TVM:
     expect(result.warnings, isEmpty);
   });
 
-  test('doctor title variants preserve Calicut and the same-day conflict', () {
+  test('doctor title variants and dashless day rows preserve Calicut and the conflict', () {
     final draft = analyzeTourPlan('''
 December 2026
 
 calicut
 
-14 - dr.Anand , dr.sandeep
-18 - dr.hareesh
-23 - dr.anand
+14  dr.Anand , dr.sandeep
+18 dr.hareesh
+23 dr.anand
 
 trivandrum
 
-23 - dr.Anand
-18 - dr.sandeep
-26 - dr.Hareesh
+23 dr.Anand
+18 dr.sandeep
+26 dr.Hareesh
 ''');
     expect(draft.entries, hasLength(7));
     expect(draft.entries.take(4).every((entry) => entry.originalLocation == 'calicut'), isTrue);
@@ -73,15 +73,55 @@ trivandrum
     expect(result.warnings.single, allOf(contains('Conflict'), contains('Dr. Anand'), contains('2026-12-23'), contains('Kozhikode'), contains('Trivandrum')));
   });
 
-  test('doctor title variants do not change day-only date delimiters', () {
+  test('day-only rows accept whitespace and optional punctuation', () {
+    final result = parseTourPlanDetailed('''
+December 2026
+TVM:
+14  dr.Anand
+15 - dr-sandeep
+16: dr. hareesh
+17. dr anand
+18, dr.sandeep
+19 – dr.hareesh
+20 — dr.anand
+21st dr.sandeep
+22 (Tuesday) dr.hareesh
+23 Wednesday dr.anand
+''');
+    expect(result.visits.map((visit) => visit.date.day), [14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
+    expect(result.visits.map((visit) => visit.doctor), ['Anand', 'Sandeep', 'Hareesh', 'Anand', 'Sandeep', 'Hareesh', 'Anand', 'Sandeep', 'Hareesh', 'Anand']);
+    expect(result.warnings, isEmpty);
+  });
+
+  test('dashless day-only rows still ask for a missing month and year', () {
+    final draft = analyzeTourPlan('14 dr.Anand');
+    expect(draft.needsYear, isTrue);
+    expect(draft.needsMonth, isTrue);
+    expect(draft.needsLocations, isTrue);
+    final result = draft.resolve(defaultYear: 2026, defaultMonth: 12, locations: {0: CampCity.trivandrum});
+    expect(result.visits.single.date, DateTime(2026, 12, 14));
+    expect(result.visits.single.doctor, 'Anand');
+  });
+
+  test('day-only rows do not reinterpret years or numeric dates', () {
     final draft = analyzeTourPlan('''
 December 2026
 TVM:
-14 dr.Anand
-15 - dr-anand
+13-11-26 - Dr. Anand
+14 dr.Sandeep
 ''');
-    expect(draft.entries.single.day, 15);
-    expect(draft.warnings.single, contains('Could not parse'));
+    expect(draft.entries.map((entry) => [entry.day, entry.month, entry.year]), [[13, 11, 2026], [14, 12, 2026]]);
+    expect(draft.warnings, isEmpty);
+    expect(dayOnlyFromPlanRow('2026'), isNull);
+    expect(dayOnlyFromPlanRow('13-11-26 - Dr. Anand'), isNull);
+    expect(dayOnlyFromPlanRow('14/12/26 - Dr. Anand'), isNull);
+    expect(dayOnlyFromPlanRow('14 - 15 Dr. Anand'), isNull);
+  });
+
+  test('dashless day-only rows still validate the calendar', () {
+    final draft = analyzeTourPlan('February 2026\nTVM:\n30 dr.Anand');
+    expect(draft.entries.single.day, 30);
+    expect(() => draft.resolve(), throwsFormatException);
   });
 
   test('parses dated doctor rows without headings or visit numbers', () {

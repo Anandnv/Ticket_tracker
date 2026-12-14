@@ -19,7 +19,7 @@ Core workflow, Supabase sync, local reminders, and per-ticket reminders are impl
 - Add, edit, and delete visits manually. Enter a doctor, visit date, From location and To / visiting place; choose whether to add a return ticket.
 - Manual visits create the entered one-way route plus an optional return. The return date defaults to the visit date and can be changed on the ticket. Manual routes remain separate from automatically generated imported routes.
 - Duplicate-visit detection and parser warnings (unparsed lines / conflicts) during import.
-- Import supports rows such as `October 1 2026 TVM - Dr. Tahsin` or `13/12/26 - Dr. Anand`. The local parser runs first; an optional authenticated AI interpretation can help with inconsistent WhatsApp formats. Ambiguous doctors, dates and locations require confirmation. Check every visit and warning before replacing a plan.
+- Import supports rows such as `October 1 2026 TVM - Dr. Tahsin` or `13/12/26 - Dr. Anand`. Under a heading such as `December 2026`, day-only rows like `14 dr.Anand, dr.sandeep` also work; a dash or colon after the day is optional. The local parser runs first; an optional authenticated AI interpretation can help with inconsistent WhatsApp formats. Ambiguous doctors, dates and locations require confirmation. Check every visit and warning before replacing a plan.
 - Visit list grouped by date and city.
 
 ### Ticket generation (route engine)

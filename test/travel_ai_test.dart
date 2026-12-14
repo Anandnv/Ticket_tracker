@@ -102,6 +102,26 @@ void main() {
     expect(draft.resolve(confirmedDates: {0: DateTime(2026, 12, 11)}).visits, hasLength(1));
   });
 
+  test('dashless day-only rows are evidence for AI dates and weekdays', () async {
+    const schedule = '''
+December 2026
+TVM:
+14 dr.Tahsin
+15: dr.Suhail
+Visit #1: 16 (Wednesday) dr.Hareesh
+''';
+    expect(datesInText(schedule), {'2026-12-14', '2026-12-15', '2026-12-16'});
+    expect(weekdayForDate(schedule, '2026-12-16'), 'Wednesday');
+    final ai = FakeAi(understanding: {'campaigns': [campaign(date: '2026-12-14', location: 'TVM', code: 'TVC')], 'warnings': []});
+    final draft = await service.understand(schedule, ai);
+    expect(draft.entries.single.dateNeedsReview, isFalse);
+    expect(draft.entries.single.city, CampCity.trivandrum);
+  });
+
+  test('day-only AI evidence does not reinterpret numeric dates in another month', () {
+    expect(datesInText('December 2026\n13-11-26 TVM - Dr. Anand'), {'2026-11-13'});
+  });
+
   test('AI review is cached for unchanged inputs and anonymizes all identifiers', () async {
     final ai = FakeAi();
     final cache = MemoryReviewCache();
