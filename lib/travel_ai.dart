@@ -256,20 +256,24 @@ class AiReviewService {
   final AiReviewCache cache;
   final Map<String, Future<AiReviewResult>> _inFlight = {};
 
-  Future<AiReviewResult> review(TravelPlan plan, TravelValidation validation) {
+  Future<AiReviewResult> review(TravelPlan plan, TravelValidation validation, {bool forceRefresh = false}) {
     final key = reviewFingerprint(plan, validation);
     final running = _inFlight[key];
     if (running != null) return running;
-    final future = _review(key, plan, validation);
+    final future = _review(key, plan, validation, forceRefresh: forceRefresh);
     _inFlight[key] = future;
     return future.whenComplete(() { _inFlight.remove(key); });
   }
 
-  Future<AiReviewResult> _review(String key, TravelPlan plan, TravelValidation validation) async {
-    try {
-      final cached = await cache.get(key);
-      if (cached != null) return AiReviewResult(status: 'completed', review: cached, cached: true);
-    } catch (_) { /* Cache failure must not block AI or deterministic routing. */ }
+  Future<AiReviewResult> _review(String key, TravelPlan plan, TravelValidation validation, {required bool forceRefresh}) async {
+    if (!forceRefresh) {
+      try {
+        final cached = await cache.get(key);
+        if (cached != null && (!validation.hasErrors || cached.issues.isNotEmpty)) {
+          return AiReviewResult(status: 'completed', review: cached, cached: true);
+        }
+      } catch (_) { /* Cache failure must not block AI or deterministic routing. */ }
+    }
     if (client == null || !client!.isAvailable) return const AiReviewResult(status: 'unavailable', reason: AiUnavailableReason.signIn, message: 'Sign in to enable AI review.');
     try {
       final payload = anonymizedReviewPayload(plan, validation);
@@ -281,8 +285,14 @@ class AiReviewService {
           issues.add(const AiIssue(type: 'invalid_ai_reference', description: 'AI referenced an unknown doctor ID; the suggestion was ignored.', suggestedAction: 'Review the confirmed doctor assignments.', severity: 'medium'));
         } else { issues.add(issue); }
       }
-      final safe = AiReview(status: issues.isNotEmpty && result.status == 'passed' ? 'warning' : (issues.isEmpty && result.status == 'error' ? 'warning' : result.status), issues: issues);
-      try { await cache.put(key, safe); } catch (_) { /* The successful response is still valid without cache. */ }
+      final safeStatus = (issues.isNotEmpty && result.status == 'passed') ||
+          (issues.isEmpty && (result.status == 'error' || (result.status == 'passed' && validation.hasErrors)))
+          ? 'warning' : result.status;
+      final safe = AiReview(status: safeStatus, issues: issues);
+      // Do not cache an empty response that ignored a known automatic error.
+      if (!validation.hasErrors || safe.issues.isNotEmpty) {
+        try { await cache.put(key, safe); } catch (_) { /* The successful response is still valid without cache. */ }
+      }
       return AiReviewResult(status: 'completed', review: safe);
     } on TravelAiException catch (error) {
       return AiReviewResult(status: 'unavailable', reason: error.reason, message: error.reason.message);
@@ -294,12 +304,15 @@ class AiReviewService {
   }
 }
 
+// Bump when review instructions change so old empty responses are not reused.
+const _aiReviewCacheVersion = 'ai-review-v2';
+
 String reviewFingerprint(TravelPlan plan, TravelValidation validation) {
   final campaigns = [...plan.campaigns]..sort((a, b) => a.id.compareTo(b.id));
   final journeys = [...plan.journeys]..sort((a, b) => a.id.compareTo(b.id));
   final groups = [...plan.groups]..sort((a, b) => a.id.compareTo(b.id));
   final excluded = [...plan.excluded]..sort((a, b) => a.id.compareTo(b.id));
-  final data = {'version': routingVersion, 'campaigns': campaigns.map((c) => c.toJson()).toList(), 'excluded': excluded.map((c) => c.toJson()).toList(),
+  final data = {'version': routingVersion, 'aiReviewVersion': _aiReviewCacheVersion, 'campaigns': campaigns.map((c) => c.toJson()).toList(), 'excluded': excluded.map((c) => c.toJson()).toList(),
     'journeys': journeys.map((j) => j.toJson()).toList(), 'groups': groups.map((g) => g.toJson()).toList(),
     'validation': {'status': validation.label, 'missing': validation.missingJourneys, 'duplicates': validation.duplicateJourneys,
       'conflicts': validation.schedulingConflicts, 'unresolved': validation.unresolvedLocations,
@@ -331,7 +344,7 @@ Map<String, dynamic> anonymizedReviewPayload(TravelPlan plan, TravelValidation v
       'schedulingConflicts': validation.schedulingConflicts, 'unresolvedLocations': validation.unresolvedLocations,
       'issues': validation.issues.map((i) => {'type': i.type, if (i.doctorId != null) 'doctorId': mapping[i.doctorId], if (i.date != null) 'date': i.date}).toList()},
     'rules': ['Home station TIR', 'Standalone TCR: separate outbound and return', 'Standalone TVC: combined round trip',
-      'Consecutive verified Kerala campaigns connect directly; no unnecessary return', 'Consecutive TCR to TVC or TVC to TCR is direct', 'Outside and unknown names are preserved', 'Only Dubai is excluded', 'Group identical shared journeys without changing individual requirements'],
+      'Consecutive verified Kerala campaigns connect directly; no unnecessary return', 'Consecutive TCR to TVC or TVC to TCR is direct', 'Outside and unknown names are preserved', 'Only Dubai is excluded', 'A doctor in different campaign locations on the same date is a scheduling conflict', 'Group identical shared journeys without changing individual requirements'],
   };
 }
 

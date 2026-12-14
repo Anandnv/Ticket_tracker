@@ -13,8 +13,8 @@ The deterministic planner remains the source of truth. AI is optional and adviso
 ## Dashboard and actions
 
 - **Generate Travel Plan** calculates and displays the plan; it can request automatic AI review for a new or changed plan.
-- **Verify with AI** requests a review manually. Successful reviews are cached by a deterministic fingerprint, including routing and validation inputs.
-- **Review Issues** separates deterministic errors/warnings from advisory AI suggestions. Unresolved locations can be confirmed without inventing a station.
+- **Verify with AI** requests a fresh review manually and bypasses the cache. Automatic reviews reuse successful cached results for unchanged plans; empty AI responses that ignore a known automatic error are not cached.
+- **Review Issues** separates deterministic errors/warnings from advisory AI suggestions. It explains when AI has not run, is unavailable, or returned no additional suggestions. Scheduling conflicts include a reminder to confirm the doctor’s location and date before booking. Unresolved locations can be confirmed without inventing a station.
 - **Apply Verified Corrections** regenerates only deterministic routing, grouping, order and duplicate corrections; it never applies AI suggestions or edits confirmed campaign dates, doctor assignments or identities.
 - **Regenerate** reruns deterministic routing and validation.
 - **Copy All Routes** copies grouped routes, dates and doctor names only. It never includes validation or AI messages.
@@ -42,7 +42,7 @@ If AI is unavailable, times out, returns invalid JSON, or is over quota, determi
 
 > Travel plan generated successfully. Automatic validation completed. AI review currently unavailable.
 
-AI review requires a signed-in staff session. If it says **Sign in to enable AI review**, use **Sign in** on the dashboard or **Overview → Cloud sync**, then retry **Verify with AI**. The app retries automatically after sign-in when automatic review is enabled. Other safe diagnostics distinguish quota, timeout, key access, model availability and service errors without exposing provider keys or response bodies. Successful reviews are cached locally and, when authenticated, in the shared workspace cache. Navigation, filters, copying and unchanged plans do not trigger a new provider call. Confirmed mappings are persisted locally and synchronized when the authenticated session is available; pending offline writes and deletions are retried.
+AI review requires a signed-in staff session. If it says **Sign in to enable AI review**, use **Sign in** on the dashboard or **Overview → Cloud sync**, then retry **Verify with AI**. The app retries automatically after sign-in when automatic review is enabled. Other safe diagnostics distinguish quota, timeout, key access, model availability and service errors without exposing provider keys or response bodies. Successful automatic reviews are cached locally and, when authenticated, in the shared workspace cache. Navigation, filters, copying and unchanged plans do not trigger a new provider call; tapping **Verify with AI** explicitly requests a fresh review. A known scheduling conflict is included in the AI review instructions. An empty AI response for a plan with automatic errors is shown as a warning, not a pass; it is not cached and is never presented as an automatic validation result. Confirmed mappings are persisted locally and synchronized when the authenticated session is available; pending offline writes and deletions are retried.
 
 ## Tests
 

@@ -14,6 +14,28 @@ String travelMonthLabel(TravelPlan plan) {
   return '${DateFormat('MMMM yyyy').format(months.first)} – ${DateFormat('MMMM yyyy').format(months.last)}';
 }
 
+String aiReviewEmptyMessage({required bool busy, required AiReviewResult? result, required int automaticIssueCount}) {
+  if (busy) return 'AI review is running. Wait for it to finish.';
+  if (result == null) return 'AI review has not run. Tap Verify with AI on the Travel plan screen.';
+  if (result.status == 'unavailable') {
+    if (result.reason != null && result.reason != AiUnavailableReason.unknown) return result.reason!.message;
+    final message = result.message;
+    return message == null || message == AiUnavailableReason.unknown.message
+        ? 'AI review is unavailable. Tap Verify with AI to retry.' : message;
+  }
+  if (result.completed && (result.review?.issues.isEmpty ?? true)) {
+    if (automaticIssueCount > 0) {
+      final issueLabel = '$automaticIssueCount ${automaticIssueCount == 1 ? 'issue' : 'issues'}';
+      final cached = result.cached ? ' This result was cached.' : '';
+      return 'AI returned no additional suggestions. Automatic validation found $issueLabel.$cached Tap Verify with AI for a fresh check.';
+    }
+    return result.cached
+        ? 'AI completed and found no issues. This result was cached; tap Verify with AI for a fresh check.'
+        : 'AI completed and found no issues.';
+  }
+  return 'No AI suggestions.';
+}
+
 String _doctorName(String id, TravelPlan plan, List<DoctorRecord> doctors) {
   for (final doctor in doctors) { if (doctor.id == id) return doctorDisplay(doctor.name); }
   for (final campaign in plan.campaigns) { if (campaign.doctorId == id) return doctorDisplay(campaign.doctorName); }
@@ -74,7 +96,11 @@ class TravelPlanPanel extends StatelessWidget {
         if (validation.passed && aiResult?.status == 'unavailable') const Padding(padding: EdgeInsets.only(top: 8), child: Text('Travel plan generated successfully. Automatic validation completed. AI review currently unavailable.', style: TextStyle(fontSize: 12))),
         if (aiResult?.status == 'unavailable' && aiResult?.reason != null && aiResult!.reason != AiUnavailableReason.unknown)
           Padding(padding: const EdgeInsets.only(top: 6), child: Text(aiResult!.reason!.message, style: const TextStyle(fontSize: 12))),
-        if (aiResult?.completed == true && (aiResult?.review?.issues.isNotEmpty ?? false)) Padding(padding: const EdgeInsets.only(top: 8), child: Text('${aiResult!.review!.issues.length} AI suggestion(s) — review only; no campaign records were changed.', style: const TextStyle(fontSize: 12))),
+        if (!validation.passed && aiResult?.status == 'unavailable' && (aiResult?.reason == null || aiResult?.reason == AiUnavailableReason.unknown))
+          Padding(padding: const EdgeInsets.only(top: 6), child: Text(aiReviewEmptyMessage(busy: aiBusy, result: aiResult, automaticIssueCount: validation.issues.length), style: const TextStyle(fontSize: 12))),
+        if (!aiBusy && aiResult?.completed == true && (aiResult?.review?.issues.isNotEmpty ?? false)) Padding(padding: const EdgeInsets.only(top: 8), child: Text('${aiResult!.review!.issues.length} AI suggestion(s) — review only; no campaign records were changed.', style: const TextStyle(fontSize: 12))),
+        if (!aiBusy && aiResult?.completed == true && (aiResult?.review?.issues.isEmpty ?? true) && validation.issues.isNotEmpty)
+          Padding(padding: const EdgeInsets.only(top: 8), child: Text(aiReviewEmptyMessage(busy: aiBusy, result: aiResult, automaticIssueCount: validation.issues.length), style: const TextStyle(fontSize: 12))),
         const SizedBox(height: 10),
         SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Automatic AI review for new or changed plans'), value: autoReview, onChanged: onAutoReview),
         Wrap(spacing: 8, runSpacing: 8, children: [

@@ -143,6 +143,64 @@ Visit #1: 16 (Wednesday) dr.Hareesh
     expect(ai.reviewCalls, 2);
   });
 
+  test('manual refresh bypasses a cached empty review and keeps the fresh result', () async {
+    final ai = FakeAi();
+    final cache = MemoryReviewCache();
+    final service = AiReviewService(client: ai, cache: cache);
+    final plan = const TravelEngine().generate([CampVisit(doctor: 'Suhail', date: DateTime(2026, 12, 3), city: CampCity.thrissur)]);
+    final validation = const TravelValidator().validate(plan);
+
+    final first = await service.review(plan, validation);
+    expect(first.cached, isFalse);
+    ai.reviewResponse = {'status': 'warning', 'issues': [{'type': 'routing_rule', 'doctorId': 'D001', 'description': 'Check route', 'suggestedAction': 'Review the route', 'severity': 'medium'}]};
+    final fresh = await service.review(plan, validation, forceRefresh: true);
+
+    expect(ai.reviewCalls, 2);
+    expect(fresh.cached, isFalse);
+    expect(fresh.review?.issues.single.description, 'Check route');
+    final cached = await service.review(plan, validation);
+    expect(cached.cached, isTrue);
+    expect(cached.review?.issues.single.description, 'Check route');
+  });
+
+  test('an empty AI response is not cached when automatic validation found an error', () async {
+    final ai = FakeAi();
+    final service = AiReviewService(client: ai, cache: MemoryReviewCache());
+    final plan = const TravelEngine().generate([
+      CampVisit(doctor: 'Suhail', date: DateTime(2026, 12, 15), city: CampCity.thrissur),
+      CampVisit(doctor: 'Suhail', date: DateTime(2026, 12, 15), city: CampCity.trivandrum),
+    ]);
+    final validation = const TravelValidator().validate(plan);
+    expect(validation.schedulingConflicts, 1);
+    expect(anonymizedReviewPayload(plan, validation)['rules'], contains(contains('same date')));
+
+    final first = await service.review(plan, validation);
+    final second = await service.review(plan, validation);
+
+    expect(first.review?.issues, isEmpty);
+    expect(first.review?.status, 'warning');
+    expect(second.cached, isFalse);
+    expect(ai.reviewCalls, 2);
+  });
+
+  test('an old empty cached result is ignored when the plan has an automatic error', () async {
+    final ai = FakeAi(reviewResponse: {'status': 'warning', 'issues': [{'type': 'scheduling_conflict', 'description': 'Confirm the conflicting assignment.', 'suggestedAction': 'Confirm the location.', 'severity': 'high'}]});
+    final cache = MemoryReviewCache();
+    final service = AiReviewService(client: ai, cache: cache);
+    final plan = const TravelEngine().generate([
+      CampVisit(doctor: 'Suhail', date: DateTime(2026, 12, 15), city: CampCity.thrissur),
+      CampVisit(doctor: 'Suhail', date: DateTime(2026, 12, 15), city: CampCity.trivandrum),
+    ]);
+    final validation = const TravelValidator().validate(plan);
+    await cache.put(reviewFingerprint(plan, validation), const AiReview(status: 'passed', issues: []));
+
+    final result = await service.review(plan, validation);
+
+    expect(ai.reviewCalls, 1);
+    expect(result.cached, isFalse);
+    expect(result.review?.issues.single.type, 'scheduling_conflict');
+  });
+
   test('AI service failure and invalid review JSON are unavailable, not completed', () async {
     final plan = const TravelEngine().generate([CampVisit(doctor: 'Suhail', date: DateTime(2026, 12, 3), city: CampCity.thrissur)]);
     final validation = const TravelValidator().validate(plan);

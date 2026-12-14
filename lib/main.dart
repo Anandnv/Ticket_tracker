@@ -206,12 +206,12 @@ class _TravelHomeState extends State<TravelHome> {
   }
 
   Future<void> _verifyWithAi({bool manual = false}) async {
-    if (_aiBusy || _visits.isEmpty || (manual && _aiResult?.completed == true)) return;
+    if (_aiBusy || _visits.isEmpty) return;
     setState(() => _aiBusy = true);
     final plan = _travelPlan;
     final validation = _travelValidation;
     final fingerprint = reviewFingerprint(plan, validation);
-    final result = await _aiReviews.review(plan, validation);
+    final result = await _aiReviews.review(plan, validation, forceRefresh: manual);
     if (!mounted) return;
     final latest = fingerprint == _planFingerprint;
     setState(() {
@@ -1782,20 +1782,21 @@ class _TravelHomeState extends State<TravelHome> {
 
   Future<void> _reviewIssues() async {
     final deterministic = _travelValidation.issues;
-    final aiIssues = _aiResult?.review?.issues ?? const <AiIssue>[];
+    final aiIssues = _aiBusy ? <AiIssue>[] : (_aiResult?.review?.issues ?? const <AiIssue>[]);
+    final aiEmptyMessage = aiReviewEmptyMessage(busy: _aiBusy, result: _aiResult, automaticIssueCount: deterministic.length);
     final unresolved = _travelPlan.campaigns.where((c) => c.unresolved).toList();
     await showDialog<void>(context: context, builder: (context) => AlertDialog(
       title: const Text('Review Issues'),
       content: SizedBox(width: 520, child: SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         const Text('Automatic validation', style: TextStyle(fontWeight: FontWeight.w800)),
         if (deterministic.isEmpty) const Text('No deterministic issues found.'),
-        for (final issue in deterministic) Padding(padding: const EdgeInsets.only(top: 6), child: Text('${issue.severity == ValidationSeverity.error ? 'ERROR' : 'REVIEW'}: ${issue.message}')),
+        for (final issue in deterministic) Padding(padding: const EdgeInsets.only(top: 6), child: Text('${issue.severity == ValidationSeverity.error ? 'ERROR' : 'REVIEW'}: ${issue.message}${issue.type == 'scheduling_conflict' ? '\nSuggested action: Confirm the doctor’s location and date before booking.' : ''}')),
         if (unresolved.isNotEmpty) ...[
           const SizedBox(height: 10), const Text('Unresolved locations', style: TextStyle(fontWeight: FontWeight.w700)),
           for (final campaign in unresolved) TextButton(onPressed: () { Navigator.pop(context); _resolveLocation(campaign); }, child: Text('Resolve ${campaign.originalLocation}')),
         ],
         const SizedBox(height: 12), const Text('AI review suggestions (advisory only)', style: TextStyle(fontWeight: FontWeight.w800)),
-        if (aiIssues.isEmpty) const Text('No AI suggestions.'),
+        if (aiIssues.isEmpty) Text(aiEmptyMessage),
         for (final issue in aiIssues) Padding(padding: const EdgeInsets.only(top: 6), child: Text('${issue.severity.toUpperCase()}: ${issue.description}\nSuggested action: ${issue.suggestedAction}')),
       ]))),
       actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],

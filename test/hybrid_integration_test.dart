@@ -13,9 +13,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'helpers/widget_helpers.dart';
 
 class _Ai implements TravelAiClient {
-  _Ai({this.fail = false, this.available = true});
+  _Ai({this.fail = false, this.available = true, this.reviewResponse});
   final bool fail;
   bool available;
+  Object? reviewResponse;
   int reviews = 0;
   @override
   bool get isAvailable => available;
@@ -25,7 +26,7 @@ class _Ai implements TravelAiClient {
   Future<Object?> review(Map<String, dynamic> payload) async {
     reviews++;
     if (fail) throw StateError('offline');
-    return {'status': 'passed', 'issues': []};
+    return reviewResponse ?? {'status': 'passed', 'issues': []};
   }
 }
 
@@ -140,6 +141,64 @@ void main() {
       aiBusy: false, autoReview: true, aiResult: const AiReviewResult(status: 'unavailable', reason: AiUnavailableReason.quota), onGenerate: () {}, onVerify: () {}, onIssues: () {}, onCorrections: () {}, onRegenerate: () {}, onCopy: () {}, onAutoReview: (_) {}))));
     expect(find.text('Automatic Validation: PASSED'), findsOneWidget);
     expect(find.text(AiUnavailableReason.quota.message), findsOneWidget);
+  });
+
+  testWidgets('Review Issues explains when AI has not run', (tester) async {
+    final ai = _Ai();
+    await AppStorage().save(AppState(visits: [CampVisit(doctor: 'Suhail', date: DateTime(2026, 12, 15), city: CampCity.thrissur)], booked: const {}, dateOverrides: const {}));
+    await tester.pumpWidget(KarunyaTravelApp(aiClient: ai, reviewCache: MemoryReviewCache()));
+    await tester.pumpAndSettle();
+    await tester.tap(navigationLabel('Travel plan'));
+    await tester.pumpAndSettle();
+    final issues = find.text('Review Issues');
+    await reveal(tester, issues, dashboardScrollable());
+    await tester.tap(issues);
+    await tester.pumpAndSettle();
+
+    expect(find.descendant(of: find.byType(AlertDialog), matching: find.text('AI review has not run. Tap Verify with AI on the Travel plan screen.')), findsOneWidget);
+    expect(ai.reviews, 0);
+  });
+
+  testWidgets('manual AI verification retries and shows a conflict suggestion', (tester) async {
+    final ai = _Ai();
+    await AppStorage().save(AppState(visits: [
+      CampVisit(doctor: 'Suhail', date: DateTime(2026, 12, 15), city: CampCity.thrissur),
+      CampVisit(doctor: 'Suhail', date: DateTime(2026, 12, 15), city: CampCity.trivandrum),
+    ], booked: const {}, dateOverrides: const {}));
+    await tester.pumpWidget(KarunyaTravelApp(aiClient: ai, reviewCache: MemoryReviewCache()));
+    await tester.pumpAndSettle();
+    await tester.tap(navigationLabel('Travel plan'));
+    await tester.pumpAndSettle();
+    final verify = find.text('Verify with AI');
+    await reveal(tester, verify, dashboardScrollable());
+    await tester.tap(verify);
+    await tester.pumpAndSettle();
+
+    expect(ai.reviews, 1);
+    expect(find.text('Automatic Validation: FAILED'), findsOneWidget);
+    expect(find.text('AI Review: COMPLETED (warning)'), findsOneWidget);
+    expect(find.textContaining('AI returned no additional suggestions'), findsOneWidget);
+    final issues = find.text('Review Issues');
+    await reveal(tester, issues, dashboardScrollable());
+    await tester.tap(issues);
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: find.byType(AlertDialog), matching: find.textContaining('Doctor has conflicting campaign locations')), findsOneWidget);
+    expect(find.descendant(of: find.byType(AlertDialog), matching: find.textContaining('Confirm the doctor’s location and date before booking.')), findsOneWidget);
+    expect(find.descendant(of: find.byType(AlertDialog), matching: find.textContaining('AI returned no additional suggestions')), findsOneWidget);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+
+    ai.reviewResponse = {'status': 'warning', 'issues': [{'type': 'scheduling_conflict', 'doctorId': 'D001', 'date': '2026-12-15', 'description': 'The doctor is listed in two places on the same day.', 'suggestedAction': 'Confirm which location is correct.', 'severity': 'high'}]};
+    await reveal(tester, verify, dashboardScrollable());
+    await tester.tap(verify);
+    await tester.pumpAndSettle();
+    expect(ai.reviews, 2);
+    expect(find.text('AI Review: COMPLETED (warning)'), findsOneWidget);
+    expect(find.textContaining('1 AI suggestion(s)'), findsOneWidget);
+    await reveal(tester, issues, dashboardScrollable());
+    await tester.tap(issues);
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: find.byType(AlertDialog), matching: find.textContaining('The doctor is listed in two places')), findsOneWidget);
   });
 
   testWidgets('a provider failure shows the unavailable fallback after validation', (tester) async {

@@ -119,6 +119,32 @@ test('provider timeout is distinguishable from invalid output', async () => {
   assert.deepEqual(await response.json(), { error: 'AI review currently unavailable.', code: 'timeout' });
 });
 
+test('review explicitly asks AI to flag same-day location conflicts', async () => {
+  let sent;
+  const conflict = { ...review, campaigns: [
+    { id: 'C001', doctorId: 'D001', date: '2026-12-15', location: 'Thrissur', originalLocation: 'Thrissur', stationCode: 'TCR', status: 'verified', manual: false },
+    { id: 'C002', doctorId: 'D001', date: '2026-12-15', location: 'Trivandrum', originalLocation: 'TVM', stationCode: 'TVC', status: 'verified', manual: false },
+  ], validation: { status: 'FAILED', missingJourneys: 0, duplicateJourneys: 0, schedulingConflicts: 1, unresolvedLocations: 0, issues: [{ type: 'scheduling_conflict', doctorId: 'D001', date: '2026-12-15' }] } };
+  const fetcher = async (_url, init) => {
+    sent = JSON.parse(init.body);
+    return provider({ status: 'warning', issues: [{ type: 'scheduling_conflict', doctorId: 'D001', date: '2026-12-15', description: 'The doctor is listed in two places on the same day.', suggestedAction: 'Confirm the location.', severity: 'high' }] })();
+  };
+  const response = await handleRequest(request(conflict), { env, fetcher });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).issues[0].type, 'scheduling_conflict');
+  assert.ok(sent.systemInstruction.parts[0].text.includes('do not return passed with an empty list'));
+  const payload = JSON.parse(sent.contents[0].parts[0].text);
+  assert.equal(payload.validation.schedulingConflicts, 1);
+  assert.ok(payload.rules.some((rule) => rule.includes('different campaign locations on the same date')));
+});
+
+test('a passed empty AI result is a warning when automatic validation found a conflict', async () => {
+  const conflict = { ...review, validation: { status: 'FAILED', missingJourneys: 0, duplicateJourneys: 0, schedulingConflicts: 1, unresolvedLocations: 0, issues: [{ type: 'scheduling_conflict', doctorId: 'D001', date: '2026-12-10' }] } };
+  const response = await handleRequest(request(conflict), { env, fetcher: provider({ status: 'passed', issues: [] }) });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { status: 'warning', issues: [] });
+});
+
 test('review accepts only anonymized doctor IDs and structured issues', async () => {
   const response = await handleRequest(request(review), { env, fetcher: provider({ status: 'warning', issues: [{ type: 'missing_connection', doctorId: 'D999', date: '2026-12-10', description: 'Check', suggestedAction: 'Review', severity: 'high' }] }) });
   assert.equal(response.status, 200);
