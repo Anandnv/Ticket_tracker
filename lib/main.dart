@@ -1390,10 +1390,12 @@ class _TravelHomeState extends State<TravelHome> {
       ));
     } finally {
       _applyingRemote = false;
-      if (mounted) setState(() {
-        _syncing = false;
-        _clearingPlan = false;
-      });
+      if (mounted) {
+        setState(() {
+          _syncing = false;
+          _clearingPlan = false;
+        });
+      }
     }
   }
 

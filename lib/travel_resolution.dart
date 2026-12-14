@@ -66,7 +66,9 @@ class LocationAlias {
     final location = raw['location'];
     final code = raw['stationCode'];
     if (alias is! String || alias.trim().isEmpty || location is! String || location.trim().isEmpty ||
-        (code != null && code is! String)) return null;
+        (code != null && code is! String)) {
+      return null;
+    }
     final status = CampaignLocationStatus.values.where((s) => s.name == raw['status']).firstOrNull ?? CampaignLocationStatus.unknown;
     return LocationAlias(alias: alias, location: location, stationCode: code as String?, status: status);
   }

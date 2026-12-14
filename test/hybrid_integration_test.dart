@@ -1,9 +1,7 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:karunya_camp_travel/main.dart';
-import 'package:karunya_camp_travel/models.dart';
-import 'package:karunya_camp_travel/plan_parser.dart';
 import 'package:karunya_camp_travel/travel_ai.dart';
 import 'package:karunya_camp_travel/travel_engine.dart';
 import 'package:karunya_camp_travel/travel_plan_panel.dart';
@@ -128,6 +126,18 @@ void main() {
     final validation = const TravelValidator().validate(plan);
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: TravelPlanPanel(plan: plan, validation: validation, doctors: defaultDoctors,
       aiBusy: false, autoReview: true, aiResult: const AiReviewResult(status: 'unavailable'), onGenerate: () {}, onVerify: () {}, onIssues: () {}, onCorrections: () {}, onRegenerate: () {}, onCopy: () {}, onAutoReview: (_) {}))));
+    expect(find.text('Automatic Validation: PASSED'), findsOneWidget);
+    expect(find.text('Travel plan generated successfully. Automatic validation completed. AI review currently unavailable.'), findsOneWidget);
+  });
+
+  testWidgets('a provider failure shows the unavailable fallback after validation', (tester) async {
+    final ai = _Ai(fail: true);
+    await AppStorage().save(AppState(visits: [CampVisit(doctor: 'Suhail', date: DateTime(2026, 12, 3), city: CampCity.thrissur)], booked: const {}, dateOverrides: const {}));
+    await tester.pumpWidget(KarunyaTravelApp(aiClient: ai, reviewCache: MemoryReviewCache()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Generate Travel Plan').first);
+    await tester.pumpAndSettle();
+    expect(ai.reviews, 1);
     expect(find.text('Automatic Validation: PASSED'), findsOneWidget);
     expect(find.text('Travel plan generated successfully. Automatic validation completed. AI review currently unavailable.'), findsOneWidget);
   });

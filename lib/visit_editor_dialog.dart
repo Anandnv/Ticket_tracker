@@ -94,13 +94,13 @@ class _VisitEditorDialogState extends State<VisitEditorDialog> {
     final initial = widget.initial;
     final campaign = initial?.isCampaignRoute == true && _useManualRoute;
     final sameLocation = campaign && from.toUpperCase() == initial!.travelFrom?.toUpperCase() && to.toUpperCase() == initial.stationLabel.toUpperCase();
-    final location = campaign ? LocationResolver(aliases: widget.locationAliases).resolve(sameLocation ? (initial!.originalLocation ?? initial.placeLabel) : to) : null;
+    final location = campaign ? LocationResolver(aliases: widget.locationAliases).resolve(sameLocation ? (initial.originalLocation ?? initial.placeLabel) : to) : null;
     final chosenId = selected?.id ?? (widget.doctors.isNotEmpty ? legacyDoctorId(doctor) : initial?.doctorId);
     final chosenName = selected?.name ?? doctor;
     if (selected != null && _aliasRaw != null && doctorKey(_aliasRaw!) != doctorKey(selected.name)) widget.onDoctorAlias?.call(DoctorAlias(alias: _aliasRaw!, doctorId: selected.id));
     if (campaign && sameLocation) {
       Navigator.of(context).pop(CampVisit(doctor: chosenName, doctorId: chosenId, date: dateOnly(_selectedDate), city: CampCity.custom,
-        customPlace: initial!.customPlace, travelFrom: initial.travelFrom, includeReturn: _includeReturn, originalLocation: initial.originalLocation,
+        customPlace: initial.customPlace, travelFrom: initial.travelFrom, includeReturn: _includeReturn, originalLocation: initial.originalLocation,
         stationCode: initial.stationCode, locationStatus: initial.locationStatus, locationConfirmed: initial.locationConfirmed));
       return;
     }

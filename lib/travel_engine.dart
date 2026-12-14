@@ -1,4 +1,3 @@
-import 'kerala_stations.dart';
 import 'models.dart';
 import 'travel_resolution.dart';
 

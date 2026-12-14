@@ -104,7 +104,7 @@ class _PlanImportDialogState extends State<PlanImportDialog> {
       _showDraft(draft);
     } catch (_) {
       if (!mounted) return;
-      setState(() => _error = '${localError == null ? 'AI could not interpret this text.' : localError}\nAI interpretation currently unavailable. Edit the text or add visits manually.');
+      setState(() => _error = '${localError ?? 'AI could not interpret this text.'}\nAI interpretation currently unavailable. Edit the text or add visits manually.');
     } finally {
       if (mounted) setState(() => _aiBusy = false);
     }
